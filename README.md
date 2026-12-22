@@ -7,6 +7,12 @@
 > 基于 [BoBo-Firmware](https://github.com/xzgzszrh/BoBo-Firmware) (`v2.5.7`, MPL-2.0) 与 [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader) (MIT) 深度定制开发。
 > 配套思澈 SF32LB57 板级编译仓：[AuroNyxLabs/ELINK-X7Pro-Sifli](https://github.com/AuroNyxLabs/ELINK-X7Pro-Sifli)
 
+### 真机实拍 · Real Hardware Showcase
+
+| 日间非对称方块首页 (Day Metro Home) | 夜间反色首页 (Night Mode) | 显示与方块布局设置 (Settings) | 先天八卦待机锁屏 (Bagua Sleep) |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/images/x7pro-home-day.jpg" width="210" alt="ELINK X7 Pro Day Metro Home" /> | <img src="docs/images/x7pro-home-night.jpg" width="210" alt="ELINK X7 Pro Night Metro Home" /> | <img src="docs/images/x7pro-settings-display.jpg" width="210" alt="ELINK X7 Pro Display & Tile Layout Settings" /> | <img src="docs/images/x7pro-bagua-sleep.jpg" width="240" alt="ELINK X7 Pro Pure Bagua Sleep Screen" /> |
+
 ---
 
 ## 简体中文
