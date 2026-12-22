@@ -16,6 +16,36 @@
 #include <bobo/net_wifi.h>
 #include "planner/PlannerTable.h"
 
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+extern "C" __attribute__((weak)) int elink_box_start_sync(void);
+extern "C" __attribute__((weak)) void elink_box_get_status(char* out, size_t cap);
+extern "C" __attribute__((weak)) int elink_box_is_busy(void);
+#include "activities/home/ElinkMetroHome.h"
+#include "activities/settings/SettingsActivity.h"
+namespace elink_home_state {
+elink_metro::ScreenMode mode = elink_metro::ScreenMode::Home;
+elink_metro::AnkiPhase ankiPhase = elink_metro::AnkiPhase::Prompt;
+int page = 0;
+int totalPages = 1;
+int cardTab = 0;  // 0 = 释义·例句, 1 = 词根·记忆
+int cardPage = 0;
+int cardTotalPages = 1;
+uint32_t coverToken = 0;
+std::string coverTriedPath;
+bool showHintExample = false;
+bool lastWasKnow = true;
+uint32_t lastDeltaMin = 10;
+elink_metro::fsrs::Card preRatingCard{};
+bool preRatingWasNew = false;
+bool wantFullRefresh = false;
+int ankiPartialFlips = 0;
+elink_metro::DeckState deck;
+elink_metro::WordCard currentCard;
+elink_metro::Snapshot cached;
+bool dirty = true;
+}  // namespace elink_home_state
+#endif
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -290,6 +320,20 @@ void settle(planner::Today& today) {
 
 void HomeActivity::onEnter() {
   Activity::onEnter();
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+  ui_.reset();
+  popup_.reset();
+  {
+    RenderLock lock;
+    boboread::attachTitleFont(renderer);
+  }
+  elink_home_state::coverTriedPath.clear();
+  elink_metro::homeLayoutStore().reload(true);
+  elink_home_state::dirty = true;
+  firstRenderDone = false;
+  requestUpdate();
+  return;
+#endif
   ui_ = makeUniqueNoThrow<TodayHomeUi>(renderer);
   popup_ = makeUniqueNoThrow<OptionPopup>();
   if (!ui_) {
@@ -321,6 +365,17 @@ void HomeActivity::onEnter() {
 }
 
 void HomeActivity::onExit() {
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+  elink_metro::stopWordAudio();
+  if (elink_home_state::coverToken) {
+    covers::CoverJobs::cancel(elink_home_state::coverToken);
+    elink_home_state::coverToken = 0;
+  }
+  {
+    RenderLock lock;
+    boboread::releaseTitleFont(renderer);
+  }
+#endif
   // Drop obsolete GETs; accepted actions finish on the shared worker.
   job_.reset();
   // A thumbnail still building is published only complete (staged, then renamed).
@@ -340,6 +395,19 @@ bool HomeActivity::stale(const uint32_t maxAgeSeconds) const {
 }
 
 void HomeActivity::refresh(const bool startWifi, const bool userRequest) {
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+  (void)startWifi;
+  if (!ui_) return;
+  if (userRequest && elink_box_start_sync) {
+    elink_box_start_sync();
+    char st[96] = {};
+    if (elink_box_get_status) elink_box_get_status(st, sizeof(st));
+    ui_->setNotice(st[0] ? std::string(st) : std::string("正在同步 ELINK 主机..."));
+  }
+  if (!ui_->today().valid) ui_->setPlan(TodayHomeUi::Plan::Offline);
+  requestUpdate();
+  return;
+#else
   if (job_ || !ui_) return;
   if (!bobo::net::online()) {
     if (!startWifi) {
@@ -355,11 +423,17 @@ void HomeActivity::refresh(const bool startWifi, const bool userRequest) {
   jobKind_ = JobKind::Refresh;
   ui_->setPlan(TodayHomeUi::Plan::Loading);
   requestUpdate();
+#endif
 }
 
 bool HomeActivity::canAct() const { return ui_ && (!job_ || jobKind_ == JobKind::Refresh); }
 
 bool HomeActivity::actBody(const std::string& path, const std::string& body) {
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+  (void)path;
+  (void)body;
+  return false;
+#else
   if (!canAct()) {
     ui_->setNotice(tr(STR_TODAY_SAVING));
     requestUpdate();
@@ -374,6 +448,7 @@ bool HomeActivity::actBody(const std::string& path, const std::string& body) {
   if (ui_->plan() == TodayHomeUi::Plan::Loading) ui_->setPlan(TodayHomeUi::Plan::Ready);
   requestUpdate();
   return static_cast<bool>(job_);
+#endif
 }
 
 void HomeActivity::pumpJob() {
@@ -567,9 +642,14 @@ void HomeActivity::openApp(const char* id) {
       // Result handlers run unlocked; render() reads the module. The launch
       // reordered the recent apps (and the app may have installed others).
       RenderLock lock;
-      ui_->setLower(SETTINGS.todayLower);
+      if (ui_) ui_->setLower(SETTINGS.todayLower);
     }
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+    elink_home_state::dirty = true;
+    elink_metro::homeLayoutStore().reload(true);
+#else
     refresh(false);
+#endif
     requestUpdate();
   });
 }
@@ -699,9 +779,14 @@ void HomeActivity::handleHit(const TodayHomeUi::Hit& hit) {
       openApp("journal");
       break;
     case Kind::Refresh:
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+      refresh(true, true);
+      break;
+#else
       ui_->setNotice({});
       refresh(true, true);
       break;
+#endif
     case Kind::App:
       openApp(hit.id.c_str());
       break;
@@ -728,6 +813,10 @@ void HomeActivity::handleHit(const TodayHomeUi::Hit& hit) {
       openApp("pomodoro");
       break;
     case Kind::SignIn: {
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+      refresh(true, true);
+      break;
+#else
       auto account = makeUniqueNoThrow<BoBoAccountActivity>(renderer, mappedInput);
       if (!account) break;
       startActivityForResult(std::move(account), [this](const ActivityResult&) {
@@ -738,6 +827,7 @@ void HomeActivity::handleHit(const TodayHomeUi::Hit& hit) {
         requestUpdate();
       });
       break;
+#endif
     }
     case Kind::None:
       break;
@@ -759,6 +849,360 @@ void HomeActivity::tick() {
 }
 
 void HomeActivity::loop() {
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+  {
+    using namespace elink_home_state;
+    static std::vector<elink_metro::PlacedTile> tiles;
+    static bool wasBusy = false;
+    static char lastSyncStr[96] = {};
+    const bool busyNow = elink_box_is_busy ? (elink_box_is_busy() != 0) : false;
+    char curSync[96] = {};
+    if (elink_box_get_status) elink_box_get_status(curSync, sizeof(curSync));
+    if (busyNow != wasBusy || strcmp(curSync, lastSyncStr) != 0) {
+      wasBusy = busyNow;
+      snprintf(lastSyncStr, sizeof(lastSyncStr), "%s", curSync);
+      dirty = true;
+      requestUpdate();
+    }
+
+    auto& layoutStore = elink_metro::homeLayoutStore();
+    layoutStore.reload();
+    const int tileCount = static_cast<int>(layoutStore.tiles.size());
+
+    auto refreshSnapshot = [&] {
+      const bool b = elink_box_is_busy ? (elink_box_is_busy() != 0) : false;
+      char st[96] = {};
+      if (elink_box_get_status) elink_box_get_status(st, sizeof(st));
+      const Rect cr = elink_metro::dynamicReadingCoverRect(renderer.getScreenWidth(), renderer.getScreenHeight(), tileCount);
+      elink_metro::loadSnapshot(cached, deck, b, st, cr.width, cr.height);
+      dirty = false;
+    };
+    if (dirty) refreshSnapshot();
+
+    // Background EPUB real cover extraction (covers::CoverJobs) for Home hero tile
+    if (coverToken && covers::CoverJobs::poll(coverToken)) {
+      dirty = true;
+      requestUpdate();
+    }
+    if (mode == elink_metro::ScreenMode::Home && firstRenderDone && !cached.bookPath.empty() &&
+        coverToken == 0 && coverTriedPath != cached.bookPath) {
+      const Rect cr = elink_metro::dynamicReadingCoverRect(renderer.getScreenWidth(), renderer.getScreenHeight(), tileCount);
+      const covers::Request req{cached.bookPath, cr.width, cr.height};
+      const std::string exact = covers::CoverJobs::pathFor(req);
+      if (!exact.empty() && !bobo::storage::exists(exact.c_str())) {
+        coverToken = covers::CoverJobs::start(&req, 1);
+        if (coverToken != 0) coverTriedPath = cached.bookPath;
+      } else {
+        coverTriedPath = cached.bookPath;
+      }
+    }
+
+    auto openNextStudyCard = [&](int avoidIdx) {
+      elink_metro::loadDeckIndex(deck);
+      const uint32_t now = elink_metro::fsrs::nowMin();
+      const int nextIdx = deck.pickNextIdx(now, avoidIdx);
+      showHintExample = false;
+      cardTab = 0;
+      cardPage = 0;
+      cardTotalPages = 1;
+      if (nextIdx >= 0 && elink_metro::loadCardByIdx(deck, nextIdx, currentCard)) {
+        ankiPhase = elink_metro::AnkiPhase::Prompt;
+      } else {
+        currentCard = elink_metro::WordCard{};
+        ankiPhase = elink_metro::AnkiPhase::Done;
+      }
+      if (++ankiPartialFlips >= 12) {
+        ankiPartialFlips = 0;
+        wantFullRefresh = true;
+      }
+      mode = elink_metro::ScreenMode::AnkiStudy;
+    };
+
+    auto applyTwoButtonRating = [&](bool know) {
+      if (currentCard.idx < 0) return;
+      const uint32_t now = elink_metro::fsrs::nowMin();
+      const elink_metro::fsrs::Card* existing = deck.findCard(currentCard.idx);
+      preRatingWasNew = (existing == nullptr);
+      preRatingCard = existing ? *existing : elink_metro::fsrs::Card{};
+      const uint8_t rating = know ? elink_metro::fsrs::Good : elink_metro::fsrs::Again;
+      uint32_t delta = 1;
+      const elink_metro::fsrs::Card updated = elink_metro::fsrs::review(preRatingCard, rating, now, delta);
+      deck.putCard(currentCard.idx, updated);
+      if (preRatingWasNew) {
+        deck.todayNewDone += 1;
+        elink_metro::saveDeckCfg(deck);
+      }
+      if (know) {
+        deck.removeFromRequeue(currentCard.idx);
+      } else {
+        deck.requeueInSession(currentCard.idx);
+      }
+      elink_metro::saveDeckFsrs(deck);
+      lastWasKnow = know;
+      lastDeltaMin = delta;
+      ankiPhase = elink_metro::AnkiPhase::Result;
+      dirty = true;
+    };
+
+    // Swipe up/down/left/right inside Anki Back card to flip pages cleanly
+    if (mode == elink_metro::ScreenMode::AnkiStudy && ankiPhase == elink_metro::AnkiPhase::Result &&
+        cardTotalPages > 1) {
+      int sx = 0, sy = 0;
+      const auto sw = mappedInput.wasSwipe(sx, sy);
+      if ((sw == MappedInputManager::SwipeDir::Up || sw == MappedInputManager::SwipeDir::Left) &&
+          cardPage + 1 < cardTotalPages) {
+        ++cardPage;
+        requestUpdate();
+        return;
+      }
+      if ((sw == MappedInputManager::SwipeDir::Down || sw == MappedInputManager::SwipeDir::Right) && cardPage > 0) {
+        --cardPage;
+        requestUpdate();
+        return;
+      }
+    }
+
+    int tx = 0, ty = 0;
+    if (mappedInput.wasScreenTapped(tx, ty)) {
+      const int w = renderer.getScreenWidth();
+      const int h = renderer.getScreenHeight();
+
+      if (mode == elink_metro::ScreenMode::Home) {
+        elink_metro::buildDynamicTiles(w, h, layoutStore.tiles, tiles);
+        for (const auto& t : tiles) {
+          if (!t.contains(tx, ty)) continue;
+          if (t.id == "reading") {
+            const auto& books = RECENT_BOOKS.getBooks();
+            if (!books.empty())
+              activityManager.goToReader(books.front().path);
+            else
+              activityManager.goToBoBoRead();
+            return;
+          }
+          if (t.id == "sync") {
+            if (elink_box_start_sync) elink_box_start_sync();
+            dirty = true;
+            requestUpdate();
+            return;
+          }
+          if (t.id == "vocab") {
+            openNextStudyCard(-1);
+            requestUpdate();
+            return;
+          }
+          if (t.id == "todos") {
+            mode = elink_metro::ScreenMode::Todos;
+            page = 0;
+            dirty = true;
+            requestUpdate();
+            return;
+          }
+          if (t.id == "stats") {
+            openApp("readingstats");
+            return;
+          }
+          if (t.id == "pomodoro") {
+            openApp("pomodoro");
+            return;
+          }
+          if (t.id == "apps") {
+            activityManager.goToApps();
+            return;
+          }
+          if (t.id == "transfer") {
+            activityManager.goToFileTransfer();
+            return;
+          }
+          if (t.id == "invert") {
+            SETTINGS.screenInverted = SETTINGS.screenInverted ? 0 : 1;
+            SETTINGS.saveToFile();
+            wantFullRefresh = true;
+            requestUpdate(true);
+            return;
+          }
+          if (t.id == "shelf") {
+            activityManager.goToBoBoRead();
+            return;
+          }
+          if (t.id == "settings") {
+            activityManager.pushActivity(std::make_unique<SettingsActivity>(renderer, mappedInput, SettingPage::Root));
+            return;
+          }
+          if (elink_metro::isAppTileId(t.id)) {
+            const std::string slug = elink_metro::appSlugFromTileId(t.id);
+            openApp(slug.c_str());
+            return;
+          }
+        }
+        return;
+      }
+
+      if (mode == elink_metro::ScreenMode::AnkiStudy) {
+        if (ty < 96 && tx < 180) {
+          elink_metro::stopWordAudio();
+          mode = elink_metro::ScreenMode::Home;
+          dirty = true;
+        } else if (ty < 96 && tx >= w - 160) {
+          elink_metro::stopWordAudio();
+          mode = elink_metro::ScreenMode::VocabList;
+          page = currentCard.idx >= 0 ? (currentCard.idx / elink_metro::viewerPerPage(h)) : 0;
+        } else if (ankiPhase == elink_metro::AnkiPhase::Done) {
+          if (ty >= h - 240) {
+            deck.extraNewToday += 20;
+            elink_metro::saveDeckCfg(deck);
+            openNextStudyCard(-1);
+          }
+        } else if (ankiPhase == elink_metro::AnkiPhase::Prompt) {
+          if (ty >= 200 && ty < 376) {
+            // Tapping the big word / phonetic directly replays British pronunciation
+            elink_metro::playWordAudio(currentCard.id);
+            return;
+          } else if (ty >= 376 && ty < 480) {
+            if (tx < w / 2) {
+              elink_metro::playWordAudio(currentCard.id);
+              return;
+            } else if (!currentCard.exEn.empty()) {
+              showHintExample = !showHintExample;
+            }
+          } else if (ty >= h - 200) {
+            const bool know = (tx >= w / 2);
+            cardTab = 0;
+            cardPage = 0;
+            cardTotalPages = 1;
+            applyTwoButtonRating(know);
+          }
+        } else if (ankiPhase == elink_metro::AnkiPhase::Result) {
+          if (ty >= 100 && ty < 192) {
+            // Tapping either the word header or the 发音 button plays British pronunciation
+            elink_metro::playWordAudio(currentCard.id);
+            return;
+          } else if (ty >= 216 && ty < 326) {
+            const int wantTab = (tx >= w / 2) ? 1 : 0;
+            if (wantTab != cardTab) {
+              cardTab = wantTab;
+              cardPage = 0;
+            }
+          } else if (ty >= 326 && ty < h - 180) {
+            if (cardTotalPages > 1) {
+              if (tx < w / 2 && cardPage > 0) --cardPage;
+              else if (tx >= w / 2 && cardPage + 1 < cardTotalPages) ++cardPage;
+            }
+          } else if (ty >= h - 180) {
+            const int lw = (w - 48 - 16) * 34 / 100;
+            if (lastWasKnow && tx < 24 + lw) {
+              const uint32_t now = elink_metro::fsrs::nowMin();
+              uint32_t delta = 1;
+              const elink_metro::fsrs::Card updated =
+                  elink_metro::fsrs::review(preRatingCard, elink_metro::fsrs::Again, now, delta);
+              deck.putCard(currentCard.idx, updated);
+              deck.requeueInSession(currentCard.idx);
+              elink_metro::saveDeckFsrs(deck);
+              lastWasKnow = false;
+              lastDeltaMin = delta;
+              dirty = true;
+            } else {
+              openNextStudyCard(currentCard.idx);
+            }
+          }
+        }
+        requestUpdate();
+        return;
+      }
+
+      if (mode == elink_metro::ScreenMode::VocabList) {
+        if (ty < 96 && tx < 180) {
+          mode = elink_metro::ScreenMode::Home;
+          dirty = true;
+        } else if (ty < 96 && tx >= w - 180) {
+          openNextStudyCard(-1);
+        } else if (ty < 96 && tx >= 180 && tx < w - 180) {
+          deck.dailyNewLimit = (deck.dailyNewLimit == 20) ? 30 : (deck.dailyNewLimit == 30 ? 50 : 20);
+          elink_metro::saveDeckCfg(deck);
+          dirty = true;
+        } else if (ty > h - 104) {
+          if (tx < w / 2 && page > 0) --page;
+          else if (tx >= w / 2 && page + 1 < totalPages) ++page;
+        } else if (ty >= 106 && ty < h - 104) {
+          const int per = elink_metro::viewerPerPage(h);
+          const int idx = page * per + (ty - 106) / 108;
+          if (idx >= 0 && idx < deck.totalWords() && elink_metro::loadCardByIdx(deck, idx, currentCard)) {
+            showHintExample = false;
+            cardTab = 0;
+            cardPage = 0;
+            cardTotalPages = 1;
+            ankiPhase = elink_metro::AnkiPhase::Prompt;
+            mode = elink_metro::ScreenMode::AnkiStudy;
+          }
+        }
+        requestUpdate();
+        return;
+      }
+
+      if (mode == elink_metro::ScreenMode::Todos) {
+        if (ty < 96 && tx < 180) {
+          mode = elink_metro::ScreenMode::Home;
+          dirty = true;
+        } else if (ty > h - 104) {
+          if (tx < w / 2 && page > 0) --page;
+          else if (tx >= w / 2 && page + 1 < totalPages) ++page;
+        } else if (ty >= 108 && ty < h - 104) {
+          const int per = std::max(1, (h - 220) / 114);
+          const int idx = page * per + (ty - 108) / 114;
+          if (idx >= 0 && idx < static_cast<int>(cached.todos.size())) {
+            auto& td = cached.todos[idx];
+            td.done = !td.done;
+            elink_metro::saveDoneSet(cached.todos);
+            char op[220];
+            snprintf(op, sizeof(op), "{\"type\":\"todo_toggle\",\"id\":\"%s\",\"done\":%s}",
+                     td.id.empty() ? td.title.c_str() : td.id.c_str(), td.done ? "true" : "false");
+            elink_metro::appendOutboxOp(op);
+            cached.todosUndone = 0;
+            for (const auto& t : cached.todos) if (!t.done) ++cached.todosUndone;
+          }
+        }
+        requestUpdate();
+        return;
+      }
+      return;
+    }
+
+    if (mode != elink_metro::ScreenMode::Home) {
+      if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+        mode = elink_metro::ScreenMode::Home;
+        dirty = true;
+        requestUpdate();
+      } else if (mode == elink_metro::ScreenMode::AnkiStudy) {
+        if (ankiPhase == elink_metro::AnkiPhase::Prompt) {
+          if (mappedInput.wasReleased(MappedInputManager::Button::Up)) {
+            applyTwoButtonRating(true);  // PageUp = 认识
+            requestUpdate();
+          } else if (mappedInput.wasReleased(MappedInputManager::Button::Down)) {
+            applyTwoButtonRating(false);  // PageDown = 不认识
+            requestUpdate();
+          }
+        } else if (ankiPhase == elink_metro::AnkiPhase::Result) {
+          if (mappedInput.wasReleased(MappedInputManager::Button::Up)) {
+            if (cardPage > 0) --cardPage;
+            else openNextStudyCard(currentCard.idx);
+            requestUpdate();
+          } else if (mappedInput.wasReleased(MappedInputManager::Button::Down)) {
+            if (cardPage + 1 < cardTotalPages) ++cardPage;
+            else openNextStudyCard(currentCard.idx);
+            requestUpdate();
+          }
+        }
+      } else if (mappedInput.wasReleased(MappedInputManager::Button::Up) && page > 0) {
+        --page;
+        requestUpdate();
+      } else if (mappedInput.wasReleased(MappedInputManager::Button::Down) && page + 1 < totalPages) {
+        ++page;
+        requestUpdate();
+      }
+      return;
+    }
+    return;
+  }
+#endif
   if (!ui_) return;
   // Child activities can update their recents, install/uninstall WeRead or change reading engines
   // while Home is covered.
@@ -926,6 +1370,48 @@ void HomeActivity::handleButtonHome() {
 }
 
 void HomeActivity::render(RenderLock&&) {
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+  {
+    using namespace elink_home_state;
+    auto& layoutStore = elink_metro::homeLayoutStore();
+    layoutStore.reload();
+    const int tileCount = static_cast<int>(layoutStore.tiles.size());
+    if (dirty) {
+      const bool busyNow = elink_box_is_busy ? (elink_box_is_busy() != 0) : false;
+      char st[96] = {};
+      if (elink_box_get_status) elink_box_get_status(st, sizeof(st));
+      const Rect cr = elink_metro::dynamicReadingCoverRect(renderer.getScreenWidth(), renderer.getScreenHeight(), tileCount);
+      elink_metro::loadSnapshot(cached, deck, busyNow, st, cr.width, cr.height);
+      dirty = false;
+    } else {
+      // Zero SD I/O: keep battery %, real charging pin, and clock fresh on USB plug/unplug or wake repaint
+      elink_metro::refreshLiveStatus(cached);
+    }
+    std::vector<elink_metro::PlacedTile> tiles;
+    switch (mode) {
+      case elink_metro::ScreenMode::AnkiStudy:
+        elink_metro::drawAnkiStudy(renderer, deck, currentCard, ankiPhase, showHintExample, lastWasKnow, lastDeltaMin,
+                                   cardTab, cardPage, cardTotalPages);
+        break;
+      case elink_metro::ScreenMode::VocabList:
+        elink_metro::drawVocabList(renderer, deck, page, totalPages);
+        break;
+      case elink_metro::ScreenMode::Todos:
+        elink_metro::drawTodos(renderer, cached, page, totalPages);
+        break;
+      default:
+        elink_metro::drawHome(renderer, cached, deck, tiles);
+        break;
+    }
+    const bool full = wantFullRefresh;
+    wantFullRefresh = false;
+    renderer.displayBuffer(full ? HalDisplay::FULL_REFRESH
+                                : (cleanInitialRefresh && !firstRenderDone ? HalDisplay::HALF_REFRESH
+                                                                           : HalDisplay::FAST_REFRESH));
+    firstRenderDone = true;
+    return;
+  }
+#endif
   if (!ui_) {
     renderer.clearScreen();
     renderer.displayBuffer();

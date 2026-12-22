@@ -21,7 +21,11 @@ class AppsActivity final : public Activity {
   void onExit() override;
   void loop() override;
   void render(RenderLock&&) override;
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+  MainTab mainTab() const override { return MainTab::None; }
+#else
   MainTab mainTab() const override { return MainTab::Apps; }
+#endif
   // As Home, 事项 and 我的: input during a frame waits in ActivityManager's
   // queue; loop()'s render lock no longer holds the main loop for the whole
   // draw and refresh (~600 ms) on every redraw.

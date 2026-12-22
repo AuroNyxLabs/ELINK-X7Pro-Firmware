@@ -178,14 +178,20 @@ inline std::vector<SettingInfo> buildSettingsTable() {
     std::vector<SettingInfo> v;
     v.reserve(131);
     // --- 设置: one screen of four sections ---
+#if !(defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO)
     v.push_back(SettingInfo::Heading(StrId::STR_SET4_GROUP_ACCOUNT, P::Root));
     v.push_back(SettingInfo::Action(StrId::STR_BOBO_ACCOUNT, P::Root, A::BoBoAccount));
+#else
+    v.push_back(SettingInfo::Heading(StrId::STR_SET4_GROUP_DEVICE, P::Root));
+#endif
     v.push_back(SettingInfo::Link(P::Root, P::Network));
     if (bt::supported()) v.push_back(SettingInfo::Action(StrId::STR_SET4_BLUETOOTH, P::Root, A::Bluetooth));
+#if !(defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO)
     v.push_back(SettingInfo::Heading(StrId::STR_SET4_GROUP_AI, P::Root));
     v.push_back(SettingInfo::Action(StrId::STR_AI_ASSISTANT, P::Root, A::AiAssistant));
     v.push_back(SettingInfo::Action(StrId::STR_AI_ABILITIES, P::Root, A::AiAbilities));
     v.push_back(SettingInfo::Heading(StrId::STR_SET4_GROUP_DEVICE, P::Root));
+#endif
     v.push_back(SettingInfo::Link(P::Root, P::Display));
 #if FREEINK_CAP_HAPTIC
     v.push_back(SettingInfo::Link(P::Root, P::SoundAi));
@@ -200,20 +206,24 @@ inline std::vector<SettingInfo> buildSettingsTable() {
 
     // --- WLAN ---
     v.push_back(SettingInfo::Action(StrId::STR_SET4_WIFI_NETWORK, P::Network, A::Network));
+#if !(defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO)
     // Toggling it starts or stops the radio, so it stays off the web page.
     v.push_back(SettingInfo::Toggle(StrId::STR_WEREAD_NETWORK_ONLINE, &CrossPointSettings::wereadNetworkMode,
                                     "wereadNetworkMode", P::Network)
                     .withHint(StrId::STR_SET3_ONLINE_HINT)
                     .deviceOnly());
+#endif
     // How long Wi-Fi stays joined after use (NetworkStartup's linger); 一直连接 holds it
     // while the screen is on. Read where it is used: a change applies at once.
     v.push_back(SettingInfo::StaticEnum(StrId::STR_WIFI_KEEP, &CrossPointSettings::wifiKeep, kWifiKeep, "wifiKeep",
                                         P::Network)
                     .withHint(StrId::STR_WIFI_KEEP_HINT));
+#if !(defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO)
     // 一直连接 in the reader too (main loop's lease); read where it is used.
     v.push_back(SettingInfo::Toggle(StrId::STR_WIFI_KEEP_READING, &CrossPointSettings::wifiKeepReading,
                                     "wifiKeepReading", P::Network)
                     .withHint(StrId::STR_WIFI_KEEP_READING_HINT));
+#endif
     // The station's power save while joined (NetworkStartup applies it on the radio's task at once).
     v.push_back(SettingInfo::StaticEnum(StrId::STR_WIFI_SAVE, &CrossPointSettings::wifiSave, kWifiSave, "wifiSave",
                                         P::Network)
@@ -286,10 +296,14 @@ inline std::vector<SettingInfo> buildSettingsTable() {
 
     // --- 显示与锁屏: 首页 ---
     v.push_back(SettingInfo::Heading(StrId::STR_SET3_HOME, P::Home));
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+    v.push_back(SettingInfo::Action(StrId::STR_SET3_HOME, P::Home, A::HomeTileLayout).deviceOnly());
+#else
     v.push_back(SettingInfo::StaticEnum(StrId::STR_SET3_HOME_FOCUS, &CrossPointSettings::todayFocus, kTodayFocus,
                                         "todayFocus", P::Home));
     v.push_back(SettingInfo::StaticEnum(StrId::STR_SET3_HOME_LOWER, &CrossPointSettings::todayLower, kTodayLower,
                                         "todayLower", P::Home));
+#endif
 
     // --- 显示与锁屏: 锁屏 ---
     // --- 显示与锁屏: 电池 (power/PowerSaver.h: applied on the main loop's next pass) ---
@@ -562,12 +576,14 @@ inline std::vector<SettingInfo> buildSettingsTable() {
 
     // --- 系统 ---
     v.push_back(SettingInfo::Heading(StrId::STR_SET4_SEC_UPDATES, P::System));
+#if !(defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO)
     v.push_back(SettingInfo::Action(StrId::STR_CHECK_UPDATES, P::System, A::CheckForUpdates));
     // Pop up a "new version" prompt when the background check-in reports one.
     v.push_back(SettingInfo::Toggle(StrId::STR_OTA_AUTO_CHECK, &CrossPointSettings::autoCheckUpdates, "autoCheckUpdates",
                                     P::System));
     // Listed only while a build is skipped (SETTINGS.skippedUpdateBuild).
     v.push_back(SettingInfo::Action(StrId::STR_SET3_UNSKIP, P::System, A::ClearSkippedUpdate));
+#endif
     v.push_back(SettingInfo::Action(StrId::STR_SD_FIRMWARE_UPDATE, P::System, A::SdFirmwareUpdate));
     v.push_back(SettingInfo::Heading(StrId::STR_SET4_SEC_THIS_DEVICE, P::System));
     v.push_back(SettingInfo::Action(StrId::STR_HUB_CACHE, P::System, A::BooksAndCache, StrId::STR_HUB_CACHE_HINT));

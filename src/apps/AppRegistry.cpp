@@ -34,12 +34,21 @@ struct BuiltinDef {
   Builtin kind;
 };
 constexpr BuiltinDef kBuiltins[] = {
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+    // ELINK trimmed edition: keep only local reading, focus timer, stats, and LAN transfer.
+    // All AI, capsules, journal, memory, weather, huabao, moments, and store are removed at root.
+    {"boboread", Builtin::BoBoRead},
+    {"pomodoro", Builtin::Pomodoro},
+    {"readingstats", Builtin::ReadingStats},
+    {"transfer", Builtin::Transfer},
+#else
     {"boboread", Builtin::BoBoRead}, {"journal", Builtin::Journal},
     {"memory", Builtin::Memory},
     {"capsules", Builtin::Capsules},   {"pomodoro", Builtin::Pomodoro}, {"weather", Builtin::Weather},
     {"huabao", Builtin::Huabao},       {"moments", Builtin::Moments},   {"readingstats", Builtin::ReadingStats},
 
     {"assistant", Builtin::Assistant}, {"transfer", Builtin::Transfer}, {"store", Builtin::Store},
+#endif
 };
 
 // Store and 应用信息 texts of the built-ins (see BuiltinAbout). A new built-in

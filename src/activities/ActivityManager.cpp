@@ -242,6 +242,13 @@ void ActivityManager::loop() {
       int ty = 0;
       // The header back button shares this band; its taps stay Back.
       if (mappedInput.wasScreenTapped(tx, ty)) {
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+        if (ty < 36 && !HeaderBackTapTarget::contains(tx, ty) && !HeaderActionTapTarget::contains(tx, ty)) {
+          statusBarTap = true;
+        } else {
+          MappedInputManager::injectTap(tx, ty);
+        }
+#else
         const auto currentTab = currentActivity->mainTab();
         const auto tab = MainTabBarHelper::tabAt(tx, ty, renderer, currentTab);
         const bool inTabBar = tx >= 0 && tx < renderer.getScreenWidth() &&
@@ -262,6 +269,7 @@ void ActivityManager::loop() {
         } else {
           MappedInputManager::injectTap(tx, ty);
         }
+#endif
       }
     }
     if (globalInput && currentActivity->name != "FrontlightPanel" &&
@@ -420,6 +428,9 @@ void ActivityManager::preemptVoiceKey(bool downEdge) {
 }
 
 bool ActivityManager::handleVoiceKey() {
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+  return false;  // AI assistant and voice capsules completely disabled
+#else
   using Button = MappedInputManager::Button;
   namespace capsule = voice::capsule;
   capsule::service();
@@ -524,9 +535,13 @@ bool ActivityManager::handleVoiceKey() {
   voiceKeyAt_ = bobo::time::millis();
   voiceKeyPrewarmed_ = false;
   return true;
+#endif
 }
 
 void ActivityManager::voiceKeyShortPress() {
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+  return;
+#else
   using Button = MappedInputManager::Button;
   voiceKey_ = VoiceKey::Idle;
   const bool prewarmed = voiceKeyPrewarmed_;
@@ -565,9 +580,13 @@ void ActivityManager::voiceKeyShortPress() {
   MappedInputManager::injectButtonPress(Button::Confirm, false);
   MappedInputManager::injectButtonRelease(Button::Confirm);
   voiceKeyInjected_ = true;
+#endif
 }
 
 void ActivityManager::openPetFromPowerKey() {
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+  return;  // AI assistant, pet, and voice capsules completely removed
+#else
   if (!currentActivity) return;
   if (currentActivity->name == "ButtonRemap" || currentActivity->name == "Sleep" ||
       currentActivity->name == "PowerOff" || currentActivity->name == "Boot" || currentActivity->name == "Crash") {
@@ -620,6 +639,7 @@ void ActivityManager::openPetFromPowerKey() {
     else
       LOG_ERR("ACT", "OOM: AI settings");
   }
+#endif
 #endif
 }
 
@@ -1116,11 +1136,19 @@ void ActivityManager::goToApps() {
 }
 
 void ActivityManager::goToMe() {
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+  goHome();
+  return;
+#endif
   auto activity = makeUniqueNoThrow<MeActivity>(renderer, mappedInput);
   if (activity) replaceActivity(std::move(activity));
 }
 
 void ActivityManager::goToTasks() {
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+  goHome();
+  return;
+#endif
   auto activity = makeUniqueNoThrow<TasksActivity>(renderer, mappedInput);
   if (activity) replaceActivity(std::move(activity));
 }
@@ -1507,6 +1535,24 @@ bool ActivityManager::openArcMenu() {
 }
 
 void ActivityManager::runArcMenuItem(const int8_t item) {
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+  switch (static_cast<arcmenu::Item>(item)) {
+    case arcmenu::Item::Ai:
+      // Slot 0: Night / Day polarity toggle (replaces AI chat).
+      SETTINGS.screenInverted = SETTINGS.screenInverted ? 0 : 1;
+      SETTINGS.saveToFile();
+      requestUpdate(true);
+      return;
+    case arcmenu::Item::Capsule:
+      // Slot 1: Power Saver toggle (replaces AI capsule).
+      SETTINGS.powerSaver = SETTINGS.powerSaver ? 0 : 1;
+      SETTINGS.saveToFile();
+      requestUpdate(true);
+      return;
+    default:
+      return;  // Refresh handled on ArcMenu exit; Pet disabled.
+  }
+#else
   switch (static_cast<arcmenu::Item>(item)) {
     case arcmenu::Item::Ai:
     case arcmenu::Item::Pet:
@@ -1534,4 +1580,5 @@ void ActivityManager::runArcMenuItem(const int8_t item) {
     default:
       return;  // Refresh: the menu handed FULL_REFRESH to the repaint of the screen under it
   }
+#endif
 }

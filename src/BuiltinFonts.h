@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 class GfxRenderer;
 
 // Registers the flash-resident reader and UI fonts with the renderer, plus the
@@ -18,3 +20,5 @@ void setUiSystemFallback(UiFallbackRead read, void* ctx, unsigned long fileSize)
 // this face's FreeType face (TtfEpdFont::shareFacesFrom) instead of opening one.
 class TtfEpdFont;
 TtfEpdFont* builtinUiFont(int fontId);
+void registerExtraUiFont(TtfEpdFont* font, uint16_t scalePermille);
+void unregisterExtraUiFont(TtfEpdFont* font);

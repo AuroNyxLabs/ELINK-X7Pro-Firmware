@@ -148,12 +148,16 @@ void TasksActivity::onEnter() {
     selected_ = today_;
     shownMonth_ = firstOf(today_);
   }
+#if !(defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO)
   // 现在 draws the device's own table; the cloud's is asked for when ours is old.
   if (!planner::tableValid() || planner::tableAge() > kTableMaxAge) planner::requestSync();
+#endif
   tableRevision_ = planner::tableRevision();
   tableSyncs_ = planner::tableSyncs();
   buildNow();
+#if !(defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO)
   voice::capsule::kick();
+#endif
   requestUpdate();
 }
 

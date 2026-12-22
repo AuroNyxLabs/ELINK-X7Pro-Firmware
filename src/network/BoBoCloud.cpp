@@ -702,6 +702,9 @@ const char* firmwareVersion() { return BOBO_FIRMWARE_VERSION; }
 int firmwareBuild() { return BOBO_FIRMWARE_BUILD; }
 
 void tick() {
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+  return;
+#endif
   if (!origin::configured) return;
   static bool wasConnected = false;
   static uint32_t connectedAt = 0;
@@ -751,6 +754,10 @@ Status status() {
 }
 
 bool checkin(const char* kind) {
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+  (void)kind;
+  return false;
+#endif
   if (!origin::configured) return false;
   bobo::net::Lease wifi;
   if (!wifi.wait(WIFI_WAIT_MS)) return false;
@@ -761,6 +768,10 @@ bool checkin(const char* kind) {
 }
 
 int checkUpdate(UpdateInfo& out) {
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+  out = {};
+  return -1;
+#endif
   if (!origin::configured) {
     out = {};
     return -1;

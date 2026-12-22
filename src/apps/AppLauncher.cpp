@@ -34,44 +34,49 @@ std::unique_ptr<Activity> makeAppActivity(const AppInfo& app, GfxRenderer& rende
   // Opened: no longer 新 in the store's 我的 tab (installed by install_app).
   if (app.installed()) installtask::opened(app.id.c_str());
   switch (app.builtin) {
-    case Builtin::WeRead:
-      // A fragmented heap would starve the app's downloads: reopen it on a fresh one.
-      if (WeReadSession::needsFreshHeap()) silentRestartToWeRead();
-      return makeUniqueNoThrow<WeReadShelfActivity>(renderer, mappedInput);
     case Builtin::BoBoRead:
       return makeUniqueNoThrow<BoBoReadActivity>(renderer, mappedInput);
-    case Builtin::Store:
-      return makeUniqueNoThrow<AppStoreActivity>(renderer, mappedInput);
-    case Builtin::Assistant:
-      return makeUniqueNoThrow<AiSettingsActivity>(renderer, mappedInput);
     case Builtin::Transfer:
       // Replaces the whole stack: Wi-Fi and the web server need the heap.
       activityManager.goToFileTransfer();
       return nullptr;
+    case Builtin::Pomodoro:
+      return makeUniqueNoThrow<PomodoroActivity>(renderer, mappedInput);
+    case Builtin::ReadingStats:
+      return makeUniqueNoThrow<ReadingStatsActivity>(renderer, mappedInput);
+#if !(defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO)
+    case Builtin::WeRead:
+      // A fragmented heap would starve the app's downloads: reopen it on a fresh one.
+      if (WeReadSession::needsFreshHeap()) silentRestartToWeRead();
+      return makeUniqueNoThrow<WeReadShelfActivity>(renderer, mappedInput);
+    case Builtin::Store:
+      return makeUniqueNoThrow<AppStoreActivity>(renderer, mappedInput);
+    case Builtin::Assistant:
+      return makeUniqueNoThrow<AiSettingsActivity>(renderer, mappedInput);
     case Builtin::Journal:
       return makeUniqueNoThrow<JournalActivity>(renderer, mappedInput);
     case Builtin::Memory:
       return makeUniqueNoThrow<MemoryActivity>(renderer, mappedInput);
     case Builtin::Capsules:
       return makeUniqueNoThrow<CapsuleVaultActivity>(renderer, mappedInput);
-    case Builtin::Pomodoro:
-      return makeUniqueNoThrow<PomodoroActivity>(renderer, mappedInput);
     case Builtin::Weather:
       return makeUniqueNoThrow<WeatherActivity>(renderer, mappedInput);
     case Builtin::Huabao:
       return makeUniqueNoThrow<HuabaoActivity>(renderer, mappedInput);
     case Builtin::Moments:
       return makeUniqueNoThrow<MomentsActivity>(renderer, mappedInput);
-    case Builtin::ReadingStats:
-      return makeUniqueNoThrow<ReadingStatsActivity>(renderer, mappedInput);
+#endif
     case Builtin::None:
+    default:
       break;
   }
   // 轻应用 (Lua, every board) before 应用 (native ELF for this chip).
   if (app.hasLua) return makeUniqueNoThrow<LuaAppActivity>(renderer, mappedInput, app.id);
   if (app.hasElf) return makeUniqueNoThrow<ElfAppActivity>(renderer, mappedInput, app.id);
+#if !(defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO)
   // Tools in BoBo Cloud: the app's ui.json screens, else a panel of its tools.
   if (app.hasUi || app.hasMcp) return makeUniqueNoThrow<CloudAppActivity>(renderer, mappedInput, app.id);
+#endif
   return makeUniqueNoThrow<AppDetailActivity>(renderer, mappedInput, app.id);
 }
 

@@ -115,6 +115,7 @@ enum class SettingAction : uint8_t {
   FormatSd,      // 格式化 SD 卡 (util/FactoryReset): asked twice, done at the next start
   ArcMenuHand,   // 快捷菜单 (ArcMenuSettingsActivity: 惯用手 + the picture)
   ReaderEngines,  // 阅读引擎 (ReaderEnginesActivity, API 8): which app opens each book format
+  HomeTileLayout,  // ELINK Metro Home tile editor (5..12 tiles, order, black/white, 3rd-party apps)
 };
 
 // Hardware a setting needs. Entries a board lacks (touch, buttons, Home key,

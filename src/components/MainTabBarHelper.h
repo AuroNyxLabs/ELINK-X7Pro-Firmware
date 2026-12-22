@@ -79,6 +79,11 @@ inline void drawAppsOrb(const GfxRenderer& renderer, const int cx, const int cy,
 }
 
 inline void drawBottomBar(GfxRenderer& renderer, MainTab activeTab) {
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+  (void)renderer;
+  (void)activeTab;
+  return;
+#endif
   if constexpr (buttonui::kEnabled) return;  // the page draws its guide bar there
   namespace chrome = ui::chrome;
   const int w = renderer.getScreenWidth();
@@ -123,6 +128,13 @@ inline void drawBottomBar(GfxRenderer& renderer, MainTab activeTab) {
 }
 
 inline MainTab tabAt(const int x, const int y, const GfxRenderer& renderer, const MainTab currentTab = MainTab::None) {
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+  (void)x;
+  (void)y;
+  (void)renderer;
+  (void)currentTab;
+  return MainTab::None;
+#endif
   const int w = renderer.getScreenWidth();
   const int h = renderer.getScreenHeight();
   if (x < 0 || x >= w || y < 0 || y >= h) return MainTab::None;
@@ -138,11 +150,24 @@ inline MainTab tabAt(const int x, const int y, const GfxRenderer& renderer, cons
 }
 
 inline bool handleTouch(int x, int y, const GfxRenderer& renderer, MainTab currentTab = MainTab::None) {
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+  (void)x;
+  (void)y;
+  (void)renderer;
+  (void)currentTab;
+  return false;
+#endif
   const MainTab targetTab = tabAt(x, y, renderer, currentTab);
   if (targetTab == MainTab::None) {
     return x >= 0 && x < renderer.getScreenWidth() && y >= renderer.getScreenHeight() - TAB_BAR_HEIGHT &&
            y < renderer.getScreenHeight();
   }
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+  if (targetTab == MainTab::Tasks) {
+    activityManager.goHome();
+    return true;
+  }
+#endif
   if (targetTab != currentTab) activityManager.goToMainTab(targetTab);
   return true;
 }

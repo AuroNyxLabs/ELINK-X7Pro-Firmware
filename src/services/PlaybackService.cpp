@@ -67,6 +67,12 @@ bool dnsName(View name) {
 Result validatePlaybackMedia(const PlaybackMedia& m) {
   if (m.kind == MediaKind::Sd) {
     constexpr View root = "/Music/";
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+    constexpr View elinkAudio = "/elink/audio/";
+    if (m.locator.size() <= 255 && m.locator.substr(0, elinkAudio.size()) == elinkAudio) {
+      return utf8(m.locator) && mediaPath(m.locator.substr(elinkAudio.size()), true) ? Result::Ok : Result::Invalid;
+    }
+#endif
     if (m.locator.size() > 255 || m.locator.substr(0, root.size()) != root) return Result::Denied;
     return utf8(m.locator) && mediaPath(m.locator.substr(root.size()), true) ? Result::Ok : Result::Invalid;
   }

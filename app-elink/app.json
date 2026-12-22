@@ -1,0 +1,9 @@
+{
+  "id": "elink-x7",
+  "name": "ELINK X7",
+  "name_en": "ELINK X7",
+  "version": "0.1.0",
+  "api": 1,
+  "description": "ELINK 认知增强系统的 X7 Pro 设备端客户端：拉取今日视图、组装学习包、决定刷新波形、排队离线操作。",
+  "elf": "app.elf"
+}

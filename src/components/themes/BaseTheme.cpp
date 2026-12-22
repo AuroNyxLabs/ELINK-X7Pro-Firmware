@@ -94,7 +94,7 @@ void BaseTheme::drawBatteryLightningBolt(const GfxRenderer& renderer, int boltX,
 }
 
 void BaseTheme::fillBatteryIcon(const GfxRenderer& renderer, Rect rect, uint16_t percentage) const {
-  const bool charging = bobo::input::isUsbConnected();
+  const bool charging = powerManager.isCharging();
 
   const int maxFillWidth = rect.width - 5;
   const int fillHeight = rect.height - 4;
@@ -131,9 +131,90 @@ int BaseTheme::hintPositionOnLongEdge(const GfxRenderer& renderer, const int px8
   return std::max(renderer.getScreenWidth(), renderer.getScreenHeight()) * px800 / 800;
 }
 
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+namespace {
+// Unified ELINK percentage-inside-battery capsule used across ALL non-Home pages (Bookshelf, Settings,
+// Apps, Transfer, Book Detail, and Reader footer). Strictly passive draw; uses real charger STAT pin!
+int drawElinkBatteryCapsuleLeft(const GfxRenderer& renderer, int x, int by, uint16_t percentage, bool showPercentage,
+                                bool charging) {
+  percentage = std::min<uint16_t>(100, percentage);
+  const int bw = ui::pickPx(36, 48);
+  const int bh = ui::pickPx(18, 24);
+  const int nubW = ui::pickPx(2, 3);
+  const int nubH = ui::pickPx(8, 10);
+  const bool solid = (percentage > 20 || charging);
+  if (solid) {
+    renderer.fillRoundedRect(x, by, bw, bh, 5, Color::Black);
+  } else {
+    renderer.fillRoundedRect(x, by, bw, bh, 5, Color::White);
+    renderer.drawRoundedRect(x, by, bw, bh, 2, 5, true);
+  }
+  renderer.fillRoundedRect(x + bw + 1, by + (bh - nubH) / 2, nubW, nubH, 1, Color::Black);
+  if (showPercentage) {
+    char num[8];
+    snprintf(num, sizeof(num), "%u", static_cast<unsigned>(percentage));
+    const int tw = renderer.getTextWidth(SMALL_FONT_ID, num);
+    const int lh = renderer.getLineHeight(SMALL_FONT_ID);
+    renderer.drawText(SMALL_FONT_ID, x + (bw - tw) / 2, by + (bh - lh) / 2 - 1, num, !solid);
+  }
+  int usedW = bw + nubW + 2;
+  if (charging) {
+    const int lx = x + bw + nubW + 5;
+    const int ly = by + std::max(0, (bh - 12) / 2);
+    renderer.drawLine(lx + 4, ly + 0, lx + 1, ly + 6, true);
+    renderer.drawLine(lx + 1, ly + 6, lx + 5, ly + 6, true);
+    renderer.drawLine(lx + 5, ly + 6, lx + 2, ly + 12, true);
+    usedW += 12;
+  }
+  return usedW;
+}
+
+int drawElinkBatteryCapsuleRight(const GfxRenderer& renderer, int rightX, int by, uint16_t percentage,
+                                 bool showPercentage, bool charging) {
+  percentage = std::min<uint16_t>(100, percentage);
+  const int bw = ui::pickPx(36, 48);
+  const int bh = ui::pickPx(18, 24);
+  const int nubW = ui::pickPx(2, 3);
+  const int nubH = ui::pickPx(8, 10);
+  const int bx = rightX - bw - nubW - 1;
+  const bool solid = (percentage > 20 || charging);
+  if (solid) {
+    renderer.fillRoundedRect(bx, by, bw, bh, 5, Color::Black);
+  } else {
+    renderer.fillRoundedRect(bx, by, bw, bh, 5, Color::White);
+    renderer.drawRoundedRect(bx, by, bw, bh, 2, 5, true);
+  }
+  renderer.fillRoundedRect(bx + bw + 1, by + (bh - nubH) / 2, nubW, nubH, 1, Color::Black);
+  if (showPercentage) {
+    char num[8];
+    snprintf(num, sizeof(num), "%u", static_cast<unsigned>(percentage));
+    const int tw = renderer.getTextWidth(SMALL_FONT_ID, num);
+    const int lh = renderer.getLineHeight(SMALL_FONT_ID);
+    renderer.drawText(SMALL_FONT_ID, bx + (bw - tw) / 2, by + (bh - lh) / 2 - 1, num, !solid);
+  }
+  int usedW = bw + nubW + 2;
+  if (charging) {
+    const int lx = bx - 12;
+    const int ly = by + std::max(0, (bh - 12) / 2);
+    renderer.drawLine(lx + 5, ly + 0, lx + 2, ly + 6, true);
+    renderer.drawLine(lx + 2, ly + 6, lx + 6, ly + 6, true);
+    renderer.drawLine(lx + 6, ly + 6, lx + 3, ly + 12, true);
+    usedW += 14;
+  }
+  return usedW;
+}
+}  // namespace
+#endif
+
 void BaseTheme::drawBatteryLeft(const GfxRenderer& renderer, Rect rect, const bool showPercentage) const {
   // Left aligned: icon on left, percentage on right (reader mode)
-  const uint16_t percentage = powerManager.getBatteryPercentage();
+  const uint16_t percentage = std::min<uint16_t>(100, powerManager.getBatteryPercentage());
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+  const int bh = ui::pickPx(18, 24);
+  const int by = rect.y + std::max(0, (renderer.getLineHeight(SMALL_FONT_ID) - bh) / 2);
+  drawElinkBatteryCapsuleLeft(renderer, rect.x, by, percentage, showPercentage, powerManager.isCharging());
+  return;
+#endif
   const int y = rect.y + ui::pickPx(6, 8);
 
   if (showPercentage) {
@@ -365,10 +446,15 @@ void BaseTheme::applyHeaderStatus(const GfxRenderer& renderer, freeink::ui::Head
   // (passive frames), while the uiScale FONT_SMALL is for list subtitles.
   status.battery.text.font = freeink::ui::GfxRendererTarget::FONT_LABEL;
 
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+  // ELINK renders its unified percentage-inside-battery capsule directly in drawHeader().
+  status.showBattery = false;
+#else
   status.showBattery = true;
+#endif
   const uint16_t percentage = powerManager.getBatteryPercentage();
   status.battery.percent = static_cast<uint8_t>(percentage > 100 ? 100 : percentage);
-  status.battery.charging = bobo::input::isUsbConnected();
+  status.battery.charging = powerManager.isCharging();
   // Static label buffers: headers draw on the single render task, and the
   // strings only need to outlive the fui::header() call that consumes them.
   static char batteryStatusText[32];
@@ -479,6 +565,22 @@ void BaseTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* t
   props.styles.normal.borderWidth = 0;
   fui::header(ui.frame, band, props);
 
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+  const ThemeMetrics& elinkMetrics = UITheme::getInstance().getMetrics();
+  const int16_t elinkStripH = static_cast<int16_t>(elinkMetrics.batteryBarHeight);
+  const int16_t elinkInset = static_cast<int16_t>(headerStatusInset());
+  const bool elinkShowPct =
+      SETTINGS.hideBatteryPercentage != CrossPointSettings::HIDE_BATTERY_PERCENTAGE::HIDE_ALWAYS;
+  const int elinkBh = ui::pickPx(18, 24);
+  const int elinkBy = band.y + std::max(0, (static_cast<int>(elinkStripH) - elinkBh) / 2);
+  const int elinkBattUsedW =
+      (elinkMetrics.headerBatterySide == 1)
+          ? drawElinkBatteryCapsuleLeft(renderer, band.x + elinkInset, elinkBy, powerManager.getBatteryPercentage(),
+                                        elinkShowPct, powerManager.isCharging())
+          : drawElinkBatteryCapsuleRight(renderer, band.x + band.width - elinkInset, elinkBy,
+                                         powerManager.getBatteryPercentage(), elinkShowPct, powerManager.isCharging());
+#endif
+
   // Status glyphs beside the battery: the 4G link (its signal bars) and Wi-Fi, then a
   // connected Bluetooth headset or the Bluetooth speaker mode.
   const bool cellGlyph = cellular::running();
@@ -491,6 +593,9 @@ void BaseTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* t
     const ThemeMetrics& metrics = UITheme::getInstance().getMetrics();
     const int16_t statusStripH = static_cast<int16_t>(metrics.batteryBarHeight);
     const int16_t statusInset = static_cast<int16_t>(headerStatusInset());
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+    const int16_t batteryReserve = static_cast<int16_t>(elinkBattUsedW);
+#else
     int16_t batteryReserve = static_cast<int16_t>(metrics.batteryWidth + 2);
     const bool showBatteryPercent =
         SETTINGS.hideBatteryPercentage != CrossPointSettings::HIDE_BATTERY_PERCENTAGE::HIDE_ALWAYS;
@@ -500,6 +605,7 @@ void BaseTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* t
       snprintf(batteryStatusText, sizeof(batteryStatusText), "%u%%", static_cast<unsigned>(percentage));
       batteryReserve += batteryPercentSpacing + renderer.getTextWidth(UI_10_FONT_ID, batteryStatusText);
     }
+#endif
     const int16_t batteryX = (metrics.headerBatterySide == 1)
                                  ? static_cast<int16_t>(band.x + statusInset)
                                  : static_cast<int16_t>(band.x + band.width - statusInset - batteryReserve);
@@ -696,6 +802,9 @@ void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, c
     GUI.drawBatteryLeft(renderer,
                         Rect{leftClusterX + leftClusterWidth, textY, metrics.batteryWidth, metrics.batteryHeight},
                         showBatteryPercentage);
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+    int batteryWidth = ui::pickPx(36, 48) + ui::pickPx(2, 3) + 2 + (powerManager.isCharging() ? 14 : 0);
+#else
     int batteryWidth = metrics.batteryWidth;
 
     if (showBatteryPercentage) {
@@ -704,6 +813,7 @@ void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, c
       batteryWidth +=
           batteryPercentSpacing + renderer.getTextWidth(SMALL_FONT_ID, (std::to_string(percentage) + "%").c_str());
     }
+#endif
 
     leftClusterWidth += batteryWidth;
   }

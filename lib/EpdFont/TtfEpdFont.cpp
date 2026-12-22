@@ -199,14 +199,22 @@ void TtfEpdFont::addChainStreamSource(const uint8_t slot, const uint8_t style,
 }
 
 void TtfEpdFont::setChainSlot(const uint8_t slot, const uint16_t scalePermille, const bool latinFirst,
-                              const bool regularOnly) {
+                              const bool regularOnly, const bool preferOverMain) {
   if (slot >= kMaxChain) return;
   Chain& c = chain_[slot];
   c.scalePermille = scalePermille == 0 ? 1000 : scalePermille;
   c.latinFirst = latinFirst;
   c.regularOnly = regularOnly;
+  c.preferOverMain = preferOverMain;
   c.used = c.sources[Regular].present;
   if (baseSize26_6_) c.size26_6 = scaled26_6(baseSize26_6_, c.scalePermille);
+  if (preferOverMain && c.used) {
+    for (Face& f : faces_) {
+      if (f.inited) flushFace(f);
+      f.advCps.clear();
+      f.advVals.clear();
+    }
+  }
 }
 
 void TtfEpdFont::dropChainFace(Chain& c, const uint8_t style) {
@@ -284,7 +292,12 @@ freeink::font::FtFont* TtfEpdFont::chainFace(const uint8_t slot, uint8_t style) 
     LOG_ERR("TTF", "Chain face %u/%u failed to init", slot, style);
     return nullptr;
   }
-  ft->setRenderOptions(renderOptionsFor(faces_[style]));
+  auto ro = renderOptionsFor(faces_[style]);
+  if (c.preferOverMain && c.size26_6 > 0) {
+    // Match shipped SemiBold (~600) 1-bit E-Ink ink weight uniformly across all 20,902+ system glyphs
+    ro.embolden26_6 = static_cast<int32_t>(c.size26_6 / 30u);
+  }
+  ft->setRenderOptions(ro);
   ft->setGposByteBudget(0);  // cross-font text gets no kerning; same-font pairs use legacy 'kern' only
   c.ft[style] = std::move(ft);
   return c.ft[style].get();
@@ -308,6 +321,10 @@ bool TtfEpdFont::resolveGlyph(Face& f, const uint32_t cp, GlyphSource& out) {
       if (chain_[slot].used && chain_[slot].latinFirst && tryChain(slot)) return true;
     }
   }
+  for (uint8_t slot = 0; slot < kMaxChain; ++slot) {
+    if (chain_[slot].used && chain_[slot].preferOverMain && !(latin && chain_[slot].latinFirst) && tryChain(slot))
+      return true;
+  }
   if (!f.inited) initFace(f);
   if (f.ready) {
     // cmap first, then the GSUB result for the ligature presentation
@@ -320,7 +337,7 @@ bool TtfEpdFont::resolveGlyph(Face& f, const uint32_t cp, GlyphSource& out) {
     }
   }
   for (uint8_t slot = 0; slot < kMaxChain; ++slot) {
-    if (!chain_[slot].used || (latin && chain_[slot].latinFirst)) continue;
+    if (!chain_[slot].used || chain_[slot].preferOverMain || (latin && chain_[slot].latinFirst)) continue;
     if (tryChain(slot)) return true;
   }
   return false;

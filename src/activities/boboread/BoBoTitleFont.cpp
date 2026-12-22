@@ -38,10 +38,11 @@ void attachTitleFont(GfxRenderer& renderer) {
   font->addResidentSource(TtfEpdFont::Regular, HalBuiltinFont::data(), HalBuiltinFont::size());
   font->shareFacesFrom(*owner);
   // A title page shows a handful of characters: a small arena.
-  if (!font->load(kTitlePt, /*twoBit=*/true, 16 * 1024, 64)) {
+  if (!font->load(kTitlePt, /*twoBit=*/true, 32 * 1024, 128)) {
     LOG_ERR("BOBOREAD", "Title face %upt did not load", static_cast<unsigned>(kTitlePt));
     return;
   }
+  registerExtraUiFont(font.get(), 1000);
   renderer.insertFont(kTitleId, font->regularFamily());
   renderer.registerTtfFont(kTitleId, font.get());
   s_title = std::move(font);
@@ -53,6 +54,7 @@ void attachTitleFont(GfxRenderer& renderer) {
 void releaseTitleFont(GfxRenderer& renderer) {
 #if CROSSPOINT_VECTOR_FONTS && !(defined(BOBO_LITE) && BOBO_LITE)
   if (s_title) {
+    unregisterExtraUiFont(s_title.get());
     renderer.unregisterTtfFont(kTitleId);
     renderer.removeFont(kTitleId);
     s_title.reset();

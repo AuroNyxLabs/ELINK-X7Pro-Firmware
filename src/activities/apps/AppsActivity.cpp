@@ -102,9 +102,13 @@ AppsActivity::Grid AppsActivity::grid() const {
   const int h = renderer.getScreenHeight();
   Grid g{};
   g.top = m.topPadding + m.headerHeight + ui::pickPx(2, 4);
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+  g.bottom = h - kDotsHeight - 24;
+#else
   const int barH = buttonui::kEnabled ? buttonui::kGuideBarHeight : MainTabBarHelper::TAB_BAR_HEIGHT;
   const int rise = buttonui::kEnabled ? 0 : MainTabs::orbRise;
   g.bottom = h - barH - rise - kDotsHeight;
+#endif
   g.cols = w > h ? 6 : 4;
   g.x = m.contentSidePadding;
   g.cellW = (w - 2 * m.contentSidePadding) / g.cols;
@@ -255,14 +259,24 @@ void AppsActivity::loop() {
     return;
   }
   if (mappedInput.wasScreenTapped(x, y)) {
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+    if (y < 104 && x < 180) {
+      haptic_feedback::touchAction();
+      activityManager.goHome();
+      return;
+    }
+#else
     if (MainTabBarHelper::handleTouch(x, y, renderer, MainTab::Apps)) return;
+#endif
     const int index = slotAt(x, y);
     if (index == kStoreNote) {
+#if !(defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO)
       if (const apps::AppInfo* store = apps::registry().find("store")) {
         const auto& list = apps::registry().list();
         haptic_feedback::touchAction();
         launch(static_cast<size_t>(store - list.data()));
       }
+#endif
     } else if (index >= 0) {
       haptic_feedback::touchAction();
       launch(static_cast<size_t>(index));
@@ -394,8 +408,12 @@ void AppsActivity::render(RenderLock&&) {
   renderer.clearScreen();
   const auto& m = UITheme::getInstance().getMetrics();
   const int w = renderer.getScreenWidth();
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+  GUI.drawHeader(renderer, Rect{0, m.topPadding, w, m.headerHeight}, tr(STR_TAB_APPS), nullptr, true);
+#else
   GUI.drawHeader(renderer, Rect{0, m.topPadding, w, m.headerHeight}, tr(STR_TAB_APPS), nullptr, false);
   if (chrome::braun()) drawGrillePlate(renderer, m, tr(STR_TAB_APPS));
+#endif
 
   const Grid g = grid();
   const int smallH = renderer.getLineHeight(SMALL_FONT_ID);
@@ -429,24 +447,35 @@ void AppsActivity::render(RenderLock&&) {
         case Band::Kind::Empty: {
           const Rect box{g.x + inset, b.y, w - (g.x + inset) * 2, g.tile};
           renderer.drawRoundedRect(box.x, box.y, box.width, box.height, chrome::kHairline, chrome::kCardRadius, true);
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+          const char* note = "支持本地导入应用";
+#else
           const char* note = tr(STR_APPS_NONE_INSTALLED);
+#endif
           const int textX = box.x + chrome::kGrid * 2;
           const int textW = box.width - chrome::kGrid * 4 - chrome::kChevronWidth;
           const std::string text = renderer.truncatedText(UI_10_FONT_ID, note, textW);
           renderer.drawText(UI_10_FONT_ID, textX, chrome::textTop(renderer, UI_10_FONT_ID, box.y, box.height),
                             text.c_str());
+#if !(defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO)
           chrome::chevron(renderer, box.x + box.width - chrome::kGrid * 2, box.y + box.height / 2);
+#endif
           break;
         }
       }
     }
   }
 
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+  const int dotsY = renderer.getScreenHeight() - kDotsHeight - 24;
+  chrome::pageDots(renderer, Rect{0, dotsY, w, kDotsHeight}, static_cast<int>(pages_.size()), static_cast<int>(page_));
+#else
   const int barH = buttonui::kEnabled ? buttonui::kGuideBarHeight : MainTabBarHelper::TAB_BAR_HEIGHT;
   const int rise = buttonui::kEnabled ? 0 : MainTabs::orbRise;
   const int dotsY = renderer.getScreenHeight() - barH - rise - kDotsHeight;
   chrome::pageDots(renderer, Rect{0, dotsY, w, kDotsHeight}, static_cast<int>(pages_.size()), static_cast<int>(page_));
   MainTabBarHelper::drawBottomBar(renderer, MainTab::Apps);
+#endif
   if constexpr (buttonui::kEnabled) {
     const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_OPEN), tr(STR_DIR_LEFT), tr(STR_DIR_RIGHT));
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);

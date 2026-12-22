@@ -7,6 +7,7 @@
 #include <bobo/net_wifi.h>
 
 #include <cstdio>
+#include <cstring>
 #include <string>
 
 #include "CrossPointSettings.h"
@@ -28,8 +29,17 @@
 #include "planner/Planner.h"
 #include "reading/ReadingStats.h"
 
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+extern "C" __attribute__((weak)) int elink_box_start_sync(void) { return -1; }
+extern "C" __attribute__((weak)) void elink_box_get_status(char* out, size_t cap) {
+  if (out && cap) snprintf(out, cap, "%s", "点击同步主机 (离线)");
+}
+extern "C" __attribute__((weak)) int elink_box_is_busy(void) { return 0; }
+#endif
+
 namespace {
 
+#if !(defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO)
 // "BoBo AI · 已就绪": the voice service in use, and whether it can answer
 // (the BoBo services are billed to the account, so they need it).
 std::string assistantValue(const bool bound) {
@@ -42,6 +52,7 @@ std::string assistantValue(const bool bound) {
            service.c_str());
   return line;
 }
+#endif
 
 // One 今天 reading; "--" while it is not known.
 void setStat(meui::Data& d, const int i, const bool known, const int value, const char* unit, const char* label) {
@@ -106,13 +117,27 @@ void MeActivity::load() {
   char line[64];
 
   // The BoBo account; its avatar is cached by the cloud check-in.
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+  d.name = "ELINK 本地同步";
+  char boxStatus[96] = {};
+  elink_box_get_status(boxStatus, sizeof(boxStatus));
+  d.account = boxStatus[0] ? boxStatus : "点击同步 (默认离线)";
+#else
   const auto bobo = bobocloud::status();
   d.name = !bobo.bound ? tr(STR_BOBO_NOT_SIGNED_IN) : bobo.ownerName.empty() ? tr(STR_BOBO_ACCOUNT) : bobo.ownerName;
   d.account = !bobo.bound          ? tr(STR_BOBO_SCAN_HINT)
               : bobo.lastCheckinOk ? tr(STR_ME_ACCOUNT_SYNCED)
                                    : tr(STR_BOBO_ACCOUNT);
+#endif
 
   // 我的 AI: the service and its state; the apps the AI can use.
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+  d.aiLabel = "ELINK 精简版";
+  d.assistant.title = "云端 AI / 胶囊";
+  d.assistant.value = "已停用 (离线优先)";
+  d.abilities.title = "本地主机同步";
+  d.abilities.value = elink_box_is_busy() ? "同步中..." : "点击上方触发手动同步";
+#else
   d.aiLabel = tr(STR_ME4_MY_AI);
   d.assistant.title = tr(STR_ME4_ASSISTANT);
   d.assistant.value = assistantValue(bobo.bound);
@@ -122,9 +147,19 @@ void MeActivity::load() {
   for (const aiabilities::App& app : apps)
     if (app.ready && d.abilityKeyCount < meui::kMaxAbilityKeys)
       appicon::firstChar(app.name.c_str(), d.abilityKeys[d.abilityKeyCount++]);
+#endif
 
   // BoBo 记下的: the capsules waiting for upload; the journal and memory
   // live in BoBo Cloud, their pages show them.
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+  d.keptLabel = "本地资料";
+  d.records[0].title = "词库";
+  d.records[0].value = "点击主页查看";
+  d.records[1].title = "今日待办";
+  d.records[1].value = "点击主页查看";
+  d.records[2].title = "学习资料";
+  d.records[2].value = "点击主页查看";
+#else
   d.keptLabel = tr(STR_ME4_KEPT);
   d.records[0].title = tr(STR_APP_INBOX);
   if (const int pending = voice::capsule::pendingCount(); pending > 0) {
@@ -137,6 +172,7 @@ void MeActivity::load() {
   d.records[1].value = tr(STR_ME_JOURNAL_HINT);
   d.records[2].title = tr(STR_APP_MEMORY);
   d.records[2].value = tr(STR_ME_MEMORY_HINT);
+#endif
 
   // 今天: capsules and focus from the Today overview's SD copy, reading from
   // 阅读统计 (the signed-in account on this device), with this week, the
@@ -166,8 +202,13 @@ void MeActivity::load() {
 
   // Spec plate: panel size, firmware version and build.
   char plate[64];
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+  snprintf(plate, sizeof(plate), "ELINK \xC2\xB7 BoBo %s \xC2\xB7 %s (%d)", ui::pick("3.97", "4.7"),
+           bobocloud::firmwareVersion(), bobocloud::firmwareBuild());
+#else
   snprintf(plate, sizeof(plate), "BoBo %s \xC2\xB7 %s (%d)", ui::pick("3.97", "4.7"), bobocloud::firmwareVersion(),
            bobocloud::firmwareBuild());
+#endif
   d.plate = plate;
 
   layout_ = meui::layout(metrics());
@@ -193,23 +234,42 @@ void MeActivity::openApp(const char* id) {
 void MeActivity::open(const int item) {
   switch (item) {
     case meui::kProfile:
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+      elink_box_start_sync();
+      load();
+      requestUpdate();
+      return;
+#else
       openChild(makeUniqueNoThrow<BoBoAccountActivity>(renderer, mappedInput));
       return;
+#endif
     case meui::kAssistant:
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+      return;
+#else
       openChild(makeUniqueNoThrow<AiSettingsActivity>(renderer, mappedInput));
       return;
+#endif
     case meui::kAbilities:
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+      elink_box_start_sync();
+      load();
+      requestUpdate();
+      return;
+#else
       openChild(makeUniqueNoThrow<AiAbilitiesActivity>(renderer, mappedInput));
       return;
+#endif
     case meui::kCapsules:
-      openApp("capsules");
-      return;
     case meui::kJournal:
-      openApp("journal");
-      return;
     case meui::kMemory:
-      openApp("memory");
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+      activityManager.goHome();
       return;
+#else
+      openApp(item == meui::kCapsules ? "capsules" : item == meui::kJournal ? "journal" : "memory");
+      return;
+#endif
     case meui::kReading:
       openApp("readingstats");
       return;
@@ -223,6 +283,21 @@ void MeActivity::open(const int item) {
 
 void MeActivity::loop() {
   RenderLock stateLock;
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+  {
+    static bool wasBusy = false;
+    static char lastStatus[96] = {};
+    const bool busyNow = elink_box_is_busy() != 0;
+    char curStatus[96] = {};
+    elink_box_get_status(curStatus, sizeof(curStatus));
+    if (busyNow != wasBusy || strcmp(curStatus, lastStatus) != 0) {
+      wasBusy = busyNow;
+      snprintf(lastStatus, sizeof(lastStatus), "%s", curStatus);
+      load();
+      requestUpdate();
+    }
+  }
+#endif
   int x = 0, y = 0;
   if (mappedInput.wasScreenTapped(x, y)) {
     if (MainTabBarHelper::handleTouch(x, y, renderer, MainTab::Me)) return;

@@ -32,6 +32,9 @@
 #include "SupportActivity.h"
 #include "TextSettingsActivity.h"
 #include "ArcMenuSettingsActivity.h"
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+#include "HomeLayoutActivity.h"
+#endif
 #include "ReaderEnginesActivity.h"
 #include "TimezonePickerActivity.h"
 #include "activities/ai/AiAbilitiesActivity.h"
@@ -251,6 +254,17 @@ void SettingsActivity::rebuildSettingsLists() {
     // The skipped build is only worth a row while there is one.
     rows.erase(std::remove_if(rows.begin(), rows.end(),
                               [](const SettingInfo& s) {
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+                                if (s.action == SettingAction::AiAssistant ||
+                                    s.action == SettingAction::AiAbilities ||
+                                    s.action == SettingAction::Posters ||
+                                    s.action == SettingAction::BoBoAccount ||
+                                    s.action == SettingAction::CheckForUpdates ||
+                                    s.action == SettingAction::ClearSkippedUpdate ||
+                                    s.action == SettingAction::Support) {
+                                  return true;
+                                }
+#endif
                                 return s.action == SettingAction::ClearSkippedUpdate &&
                                        SETTINGS.skippedUpdateBuild == 0;
                               }),
@@ -308,7 +322,11 @@ void SettingsActivity::rebuildRowItems() {
   rowItems_.reserve(settings_.size());
   for (size_t i = 0; i < settings_.size(); i++) {
     fui::ListItem item;
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+    item.label = (settings_[i].action == SettingAction::HomeTileLayout) ? "首页方块布局" : I18N.get(settings_[i].nameId);
+#else
     item.label = I18N.get(settings_[i].nameId);
+#endif
     // The heading's room above the row; drawSections() draws the label itself,
     // letter-spaced.
     if (rowSections_[i] != StrId::STR_NONE_OPT) item.sectionHeading = " ";
@@ -407,6 +425,16 @@ std::string SettingsActivity::rowValue(const SettingInfo& s) const {
         snprintf(version, sizeof(version), "%u", build);
       snprintf(line, sizeof(line), tr(STR_SET3_SKIPPED_FMT), version);
       return line;
+    }
+    case SettingAction::HomeTileLayout: {
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+      auto& store = elink_metro::homeLayoutStore();
+      store.reload();
+      snprintf(line, sizeof(line), "%d 块 · 5–12", static_cast<int>(store.tiles.size()));
+      return line;
+#else
+      return "";
+#endif
     }
     default:
       break;
@@ -659,8 +687,12 @@ void SettingsActivity::runAction(const SettingInfo& setting) {
       return;
     }
     case SettingAction::BoBoAccount:
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+      return;
+#else
       openChild(makeUniqueNoThrow<BoBoAccountActivity>(r, in), "BoBoAccountActivity");
       return;
+#endif
     case SettingAction::CellStatus:
       // Search again: a running link restarts (the tray counts again); one that is not up starts.
       if (cellular::selected()) {
@@ -694,8 +726,12 @@ void SettingsActivity::runAction(const SettingInfo& setting) {
       openChild(makeUniqueNoThrow<WeReadAccountActivity>(r, in), "WeReadAccountActivity");
       return;
     case SettingAction::AiAssistant:
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+      return;
+#else
       openChild(makeUniqueNoThrow<AiSettingsActivity>(r, in), "AiSettingsActivity");
       return;
+#endif
     case SettingAction::Language:
       // Row labels are translated in rebuildRowItems(); openChild rebuilds them.
       openChild(makeUniqueNoThrow<LanguageSelectActivity>(r, in), "LanguageSelectActivity");
@@ -710,8 +746,12 @@ void SettingsActivity::runAction(const SettingInfo& setting) {
       openChild(makeUniqueNoThrow<ClockSyncActivity>(r, in), "ClockSyncActivity");
       return;
     case SettingAction::CheckForUpdates:
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+      return;
+#else
       openChild(makeUniqueNoThrow<OtaUpdateActivity>(r, in), "OtaUpdateActivity");
       return;
+#endif
     case SettingAction::ClearSkippedUpdate:
       LOG_INF("SETTINGS", "Prompting again for skipped build %u", static_cast<unsigned>(SETTINGS.skippedUpdateBuild));
       SETTINGS.skippedUpdateBuild = 0;
@@ -725,8 +765,12 @@ void SettingsActivity::runAction(const SettingInfo& setting) {
       openChild(makeUniqueNoThrow<WeReadStorageActivity>(r, in), "WeReadStorageActivity");
       return;
     case SettingAction::Support:
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+      return;
+#else
       openChild(makeUniqueNoThrow<SupportActivity>(r, in), "SupportActivity");
       return;
+#endif
     case SettingAction::About:
       openChild(makeUniqueNoThrow<AboutActivity>(r, in), "AboutActivity");
       return;
@@ -734,14 +778,22 @@ void SettingsActivity::runAction(const SettingInfo& setting) {
       confirmReset();
       return;
     case SettingAction::Posters:
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+      return;
+#else
       openChild(makeUniqueNoThrow<HuabaoActivity>(r, in), "HuabaoActivity");
       return;
+#endif
     case SettingAction::Bluetooth:
       openChild(makeUniqueNoThrow<BluetoothSettingsActivity>(r, in), "BluetoothSettingsActivity");
       return;
     case SettingAction::AiAbilities:
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+      return;
+#else
       openChild(makeUniqueNoThrow<AiAbilitiesActivity>(r, in), "AiAbilitiesActivity");
       return;
+#endif
     case SettingAction::Onboarding:
       // The guide opens over this page and ends on Home.
       onboarding::replay();
@@ -763,6 +815,11 @@ void SettingsActivity::runAction(const SettingInfo& setting) {
       return;
     case SettingAction::ReaderEngines:
       openChild(makeUniqueNoThrow<ReaderEnginesActivity>(r, in), "ReaderEnginesActivity");
+      return;
+    case SettingAction::HomeTileLayout:
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+      openChild(makeUniqueNoThrow<HomeLayoutActivity>(r, in), "HomeLayoutActivity");
+#endif
       return;
     case SettingAction::None:
       return;

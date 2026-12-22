@@ -52,16 +52,20 @@
 namespace bobo::app {
 
 namespace {
+#if !(defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO)
 // The status caption (tickAfterActivity; addCaptionDeadlines reads its times for the event loop's wait).
 char shownSyncCaption[128] = {}, nextSyncCaption[128] = {};
 unsigned long syncCaptionAt = 0, lastSyncInputAt = 0, nextCaptionPoll = 0;
+#endif
 }  // namespace
 
 void runPendingCardJobs() { factory::runPending(); }
 
 void afterStoresLoaded() {
+#if !(defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO)
   weread::migrateInstall();
   if (weread::installed()) WeReadReadingSync::accountUpdated();
+#endif
   // Restore the monotonic clock floor before anything reads time().
   trustedtime::init();
   // The battery-backed RTC knows the time across a power-off (SNTP needs Wi-Fi):
@@ -131,13 +135,16 @@ void beforeLockScreen(const bool runEnds) {
     LOG_ERR("SLP", "Media bookmark could not be saved");
   APP_STATE.lastSleepFromReader = !activityManager.hasReaderContinuation() && activityManager.isReaderActivity();
   bobo::net::readerDone();  // reader-first: the lock's upload must not wait for a layout window
+#if !(defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO)
   if (weread::installed()) WeReadReadingSync::beforeSleep();  // weread: flush, and start sending a moved position
+#endif
   // Sleep may end in a power-off (battery death, latch); persist the clock
   // floor now so a later cold boot resumes from it.
   trustedtime::note();
 }
 
 void afterLockScreen() {
+#if !(defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO)
   // A recording in progress closes its SD file before storage sleeps; an
   // interrupted upload keeps its file and is retried after wake.
   voice::capsule::stop();
@@ -145,9 +152,19 @@ void afterLockScreen() {
   voice::capsule::cancelUpload();
   if (!voice::capsule::waitIdle(1500)) LOG_ERR("SLP", "capsule recording still saving at sleep");
   if (weread::installed()) WeReadReadingSync::finishBeforeSleep(4000);  // weread: that upload finishes behind the lock screen
+#else
+  readingstats::beforeSleep();
+#endif
 }
 
 bool tickBeforeActivity(GfxRenderer& renderer, MappedInputManager& input) {
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+  // ELINK trimmed edition: strictly offline by default — no AI capsules, no BoBoCloud
+  // check-in, no poster sync, no OTA nag, no WeRead cloud popup, no AI pet signals.
+  if (!WebSetupService::busy()) AppsReinstallNoticeActivity::tick(renderer, input);
+  PowerSaverPromptActivity::tick(renderer, input);
+  return false;
+#else
   bool keepAwake = false;
   // The 微信读书 app has the network to itself; check-ins wait until it closes.
   // Flash-capsule uploads: a new recording goes at once, retries ride the network windows.
@@ -171,17 +188,21 @@ bool tickBeforeActivity(GfxRenderer& renderer, MappedInputManager& input) {
   // page is in front (pet/PetBridge.h); not only while the voice sheet is open.
   pet::pumpAssistantSignals();
   return keepAwake;
+#endif
 }
 
 void tickAfterActivity(GfxRenderer& renderer, const bool userInput) {
+#if !(defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO)
   if (weread::installed()) {
     WeReadDownloads::tick();
     WeReadReadingSync::tick(activityManager.isReadingTextVisible(),
                             bobo::input::wasTouchActivity() || bobo::input::wasAnyPressed() || bobo::input::wasAnyReleased(),
                             WeReadSession::active() && activityManager.allowsReadingSync() && !WebSetupService::busy());
   }
-  // 阅读统计: the seconds book text is on screen, for the signed-in BoBo account.
+#endif
+  // 阅读统计: local seconds book text is on screen.
   readingstats::tick(activityManager.isReadingTextVisible(), userInput);
+#if !(defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO)
   // install_app of the check-in: one app at a time on a worker, then its report; 已安装 / 应用没装上 on
   // home or a tab (never over a book).
   apps::installtask::tick(renderer);
@@ -199,13 +220,18 @@ void tickAfterActivity(GfxRenderer& renderer, const bool userInput) {
     // not run another whole-panel grayscale waveform over stationary text.
     if (!activityManager.isReaderActivity()) activityManager.requestUpdate();
   }
+#endif
 }
 
 void addCaptionDeadlines(loopdeadline::Deadline& next) {
+#if !(defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO)
   next.every(static_cast<uint32_t>(nextCaptionPoll), 250);
   if (strcmp(shownSyncCaption, nextSyncCaption)) {
     next.atLater(static_cast<uint32_t>(syncCaptionAt + 3000), static_cast<uint32_t>(lastSyncInputAt + 1500));
   }
+#else
+  (void)next;
+#endif
 }
 
 void tickNetwork() {
@@ -214,6 +240,7 @@ void tickNetwork() {
   // mode); its reader streams chapters on a lease of its own, so reading does not.
   powersaver::tick();  // 超省电模式 (power/PowerSaver.h): no network, no Bluetooth audio - applied once per change
   bobo::net::tick();
+#if !(defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO)
   {
     // Leaving the app keeps the lease until its closing sync has run or been dropped
     // (weread: closingPending()), so that sync never waits for the radio to come back.
@@ -237,6 +264,7 @@ void tickNetwork() {
     else if (!keep)
       keepJoined.release();
   }
+#endif
 }
 
 }  // namespace bobo::app

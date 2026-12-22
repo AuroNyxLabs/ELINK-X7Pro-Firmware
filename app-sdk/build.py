@@ -74,7 +74,13 @@ TARGETS = {
         'package': 'toolchain-gccarmnoneeabi',
         'cores': [],
         'cflags': ['-mcpu=cortex-m33', '-mthumb', '-mfpu=fpv5-sp-d16', '-mfloat-abi=hard', '-mlong-calls'],
-        'ldflags': ['-Wl,-z,max-page-size=0x4'],
+        'ldflags': ['-Wl,-z,max-page-size=0x4', '-Wl,--exclude-libs,ALL'],
+        # -lm: newlib's libm, for an app that needs exp/pow/log. The host exports no
+        # math library (bobo_app.h:510-513), so the app brings its own; it must be
+        # linked before -lgcc because libm needs libgcc's __aeabi_dcmp* helpers.
+        # --exclude-libs,ALL: the archive's symbols stay local to the app, so the
+        # module exports nothing but what it defines itself.
+        'libs': ['-lm'],
         'strip': ['--remove-section=.hash', '--remove-section=.ARM.attributes'],
         'icon': 56,
         'sifli': True,
@@ -317,7 +323,8 @@ def build_elf(app, manifest, target, build):
     debug = build / 'app.debug.elf'
     elf = build / 'app.elf'
     cmd = [tool(target, 'gcc'), *CFLAGS, *t['cflags'], f"-I{SDK / 'include'}", f"-I{app / 'src'}",
-           *map(str, sources), *LDFLAGS, *t.get('ldflags', []), '-o', str(debug), f'-L{stub}', f'-l{STUB}', '-lgcc']
+           *map(str, sources), *LDFLAGS, *t.get('ldflags', []), '-o', str(debug), f'-L{stub}', f'-l{STUB}',
+           *t.get('libs', []), '-lgcc']
     if subprocess.run(cmd).returncode:
         sys.exit('build failed: an "undefined reference" names a function the firmware does not export '
                  '(app-sdk/docs/errors.md)')

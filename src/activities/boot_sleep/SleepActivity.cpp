@@ -33,6 +33,8 @@
 #include "components/UITheme.h"
 #include "components/UiChrome.h"
 #include "components/UiDensity.h"
+#include <ctime>
+#include "RecentBooksStore.h"
 #include "fontIds.h"
 #include "images/MoonIcon.h"
 #include "planner/Planner.h"
@@ -997,6 +999,104 @@ void SleepActivity::renderLastScreenSleepScreen() const {
 // The 最近阅读 / Today page as the user left it, from the SD caches: the books,
 // the last overview from BoBo 规划 and the focus slot the user chose.
 void SleepActivity::renderTodaySleepScreen() const {
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+  // ELINK default sleep wallpaper: Pure 先天八卦 · 太极阴阳 (zero text, zero clock, zero RTC wakeups).
+  // Users can freely switch to 书籍封面 (COVER) or any other wallpaper in 设置 › 显示与锁屏 › 锁屏画面.
+  const int w = renderer.getScreenWidth();
+  const int h = renderer.getScreenHeight();
+  renderer.clearScreen();
+
+  // Pure centered Taiji Yin-Yang Fish (exact analytical signed-distance rendering, zero jagged edges)
+  const int cx = w / 2;
+  const int cy = h / 2;
+  const int R = 152;
+  const int R2 = R * R;
+  const int halfR = R / 2;
+  const int halfR2 = halfR * halfR;
+  const int eyeR = 22;
+  const int eyeR2 = eyeR * eyeR;
+  const int borderIn2 = (R - 5) * (R - 5);
+
+  for (int dy = -R; dy <= R; ++dy) {
+    for (int dx = -R; dx <= R; ++dx) {
+      const int d2 = dx * dx + dy * dy;
+      if (d2 > R2) continue;
+      bool black = false;
+      if (d2 >= borderIn2) {
+        black = true;  // crisp 5px outer ink ring
+      } else {
+        const int dyUp = dy + halfR;
+        const int dyDn = dy - halfR;
+        const int dUp2 = dx * dx + dyUp * dyUp;
+        const int dDn2 = dx * dx + dyDn * dyDn;
+        if (dUp2 <= eyeR2) {
+          black = false;  // Yang eye inside Yin head
+        } else if (dDn2 <= eyeR2) {
+          black = true;   // Yin eye inside Yang head
+        } else if (dUp2 <= halfR2) {
+          black = true;   // Yin head (top)
+        } else if (dDn2 <= halfR2) {
+          black = false;  // Yang head (bottom)
+        } else {
+          black = (dx < 0);  // Left half Yin (black), right half Yang (white)
+        }
+      }
+      if (black) renderer.drawPixel(cx + dx, cy + dy, true);
+    }
+  }
+
+  // Subtle concentric guide ring between Taiji and Bagua trigrams
+  const int ringR = 186;
+  for (int a = 0; a < 720; ++a) {
+    const double rad = a * 3.14159265358979 / 360.0;
+    const int rx = cx + static_cast<int>(std::round(std::cos(rad) * ringR));
+    const int ry = cy + static_cast<int>(std::round(std::sin(rad) * ringR));
+    renderer.drawPixel(rx, ry, true);
+  }
+
+  // 8 Xiantian (Fuxi) Bagua trigrams arranged symmetrically around the Taiji
+  struct Trigram { double deg; uint8_t bits; };
+  constexpr Trigram kBagua[8] = {
+      {-90.0, 0b111},  // 乾 (South / Top)
+      {-135.0, 0b110}, // 兑 (SE)
+      {180.0, 0b101},  // 离 (East)
+      {135.0, 0b100},  // 震 (NE)
+      {-45.0, 0b011},  // 巽 (SW)
+      {0.0, 0b010},    // 坎 (West)
+      {45.0, 0b001},   // 艮 (NW)
+      {90.0, 0b000},   // 坤 (North / Bottom)
+  };
+  constexpr double kBaseR = 220.0;
+  constexpr double kStepR = 22.0;
+  constexpr int kBarHalfLen = 52;
+  constexpr int kBarHalfThick = 6;
+  constexpr int kYinGapHalf = 10;
+
+  for (const auto& tg : kBagua) {
+    const double rad = tg.deg * 3.14159265358979 / 180.0;
+    const double nx = std::cos(rad);
+    const double ny = std::sin(rad);
+    const double tx = -ny;
+    const double ty = nx;
+    for (int line = 0; line < 3; ++line) {
+      const bool solid = ((tg.bits >> line) & 1) != 0;
+      const double dist = kBaseR + line * kStepR;
+      const double bx = cx + nx * dist;
+      const double by = cy + ny * dist;
+      for (int u = -kBarHalfLen; u <= kBarHalfLen; ++u) {
+        if (!solid && std::abs(u) <= kYinGapHalf) continue;
+        for (int v = -kBarHalfThick; v <= kBarHalfThick; ++v) {
+          const int px = static_cast<int>(std::round(bx + tx * u + nx * v));
+          const int py = static_cast<int>(std::round(by + ty * u + ny * v));
+          renderer.drawPixel(px, py, true);
+        }
+      }
+    }
+  }
+
+  renderer.displayBuffer(kSleepClean);
+  return;
+#else
   auto page = makeUniqueNoThrow<TodayHomeUi>(renderer);
   if (!page) {
     LOG_ERR("SLP", "OOM: Today page");
@@ -1015,6 +1115,7 @@ void SleepActivity::renderTodaySleepScreen() const {
   page->setPendingUploads(voice::capsule::pendingCount());
   page->draw(true);
   renderer.displayBuffer(kSleepClean);
+#endif
 }
 
 void SleepActivity::renderBlankSleepScreen() const {

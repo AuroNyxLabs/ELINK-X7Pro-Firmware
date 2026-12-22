@@ -137,18 +137,50 @@ TtfEpdFont* builtinUiFont(const int fontId) {
   return nullptr;
 }
 
+namespace {
+UiFallbackRead s_uiFallbackRead = nullptr;
+void* s_uiFallbackCtx = nullptr;
+unsigned long s_uiFallbackSize = 0;
+TtfEpdFont* s_extraUiFont = nullptr;
+uint16_t s_extraUiScale = 1000;
+
+void applyFallbackToFont(TtfEpdFont* font, const uint16_t scalePermille) {
+  if (!font) return;
+  if (!s_uiFallbackRead || s_uiFallbackSize == 0) {
+    font->clearChain();
+    return;
+  }
+  font->addChainStreamSource(0, TtfEpdFont::Regular, s_uiFallbackRead, s_uiFallbackCtx, s_uiFallbackSize);
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+  // Prefer the complete SD system font (BoBoSerifSC-Regular, 20,902+ glyphs) over the
+  // embedded 1,571-glyph SemiBold base cut so EVERY glyph across the entire UI shares
+  // one uniform stroke weight with zero mixed bold/thin characters.
+  constexpr bool kPreferUniformSystemFont = true;
+#else
+  constexpr bool kPreferUniformSystemFont = false;
+#endif
+  font->setChainSlot(0, scalePermille, /*latinFirst=*/false, /*regularOnly=*/true, kPreferUniformSystemFont);
+}
+}  // namespace
+
 void setUiSystemFallback(const UiFallbackRead read, void* ctx, const unsigned long fileSize) {
-  for (auto& font : uiFonts) {
-    if (!font) continue;
-    // Chain slot 0 (the UI faces have no other chain). Same design and metrics as
-    // the base, so it uses the same scale. The face is built on the first miss.
-    // Detaching (callers hold the RenderLock) clears and flushes; attaching only adds
-    // the slot, so a paint in progress never loses a cached glyph.
-    if (!read || fileSize == 0) {
-      font->clearChain();
-      continue;
-    }
-    font->addChainStreamSource(0, TtfEpdFont::Regular, read, ctx, fileSize);
-    font->setChainSlot(0, ui::pick(1000, ui::kPlusScalePermille), /*latinFirst=*/false, /*regularOnly=*/true);
+  s_uiFallbackRead = read;
+  s_uiFallbackCtx = ctx;
+  s_uiFallbackSize = fileSize;
+  const uint16_t uiScale = ui::pick(1000, ui::kPlusScalePermille);
+  for (auto& font : uiFonts) applyFallbackToFont(font.get(), uiScale);
+  applyFallbackToFont(s_extraUiFont, s_extraUiScale);
+}
+
+void registerExtraUiFont(TtfEpdFont* font, const uint16_t scalePermille) {
+  s_extraUiFont = font;
+  s_extraUiScale = scalePermille ? scalePermille : 1000;
+  applyFallbackToFont(s_extraUiFont, s_extraUiScale);
+}
+
+void unregisterExtraUiFont(TtfEpdFont* font) {
+  if (s_extraUiFont == font) {
+    if (s_extraUiFont) s_extraUiFont->clearChain();
+    s_extraUiFont = nullptr;
   }
 }

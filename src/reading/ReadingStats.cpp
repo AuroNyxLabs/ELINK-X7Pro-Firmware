@@ -234,6 +234,13 @@ bool switchAccount(const std::string& key, const std::string& legacy) {
 }
 
 void resolveAccount(const uint32_t now) {
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+  if (loaded && accountKey == "local") return;
+  if (accountTryMs && now - accountTryMs < kAccountRetryMs) return;
+  accountTryMs = now | 1;
+  switchAccount("local", "");
+  return;
+#endif
   const uint32_t gen = bobocloud::accountGeneration();
   if (gen == accountGen) return;
   if (accountTryMs && now - accountTryMs < kAccountRetryMs) return;
@@ -341,6 +348,10 @@ void syncWorker(void*) {
 }
 
 void syncTick(const uint32_t now) {
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+  (void)now;
+  return;  // ELINK: 100% offline local reading stats, never uploads to BoBo Cloud
+#endif
   if (syncRunning.load() || !loaded || loadBlocked) return;
   const bool wanted = syncWanted.load();
   if (!wanted) {

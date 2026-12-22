@@ -202,7 +202,26 @@ void ArcMenuActivity::draw(uint32_t* bandMs, uint32_t* glyphMs, uint32_t* petMs)
       renderer.fillRect(x, y, len, 1, p == arcmenu::Paint::Black);
     });
   const uint32_t t1 = bobo::os::now_ms();
-  // Glyphs, white on the black keys: AI chat and the capsule from the brand art, the control center's refresh-cw.
+  // Glyphs, white on the black keys.
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+  const int d = l.s.disc;
+  {
+    const freeink::Icon& night = icon_cc_r_night;
+    const int nx = ir(l.keyX[0] - d / 2.0f), ny = ir(l.keyY[0] - d / 2.0f);
+    ui::keys::drawBits(renderer, night.bits, night.w, night.h, nx + (d - night.w) / 2, ny + (d - night.h) / 2, false);
+  }
+  {
+    const freeink::Icon& saver = icon_cc_r_saver;
+    const int px = ir(l.keyX[1] - d / 2.0f), py = ir(l.keyY[1] - d / 2.0f);
+    ui::keys::drawBits(renderer, saver.bits, saver.w, saver.h, px + (d - saver.w) / 2, py + (d - saver.h) / 2, false);
+  }
+  const freeink::Icon& refresh = icon_cc_q_refresh;
+  const int sx = ir(l.keyX[2] - d / 2.0f), sy = ir(l.keyY[2] - d / 2.0f);
+  ui::keys::drawBits(renderer, refresh.bits, refresh.w, refresh.h, sx + (d - refresh.w) / 2, sy + (d - refresh.h) / 2,
+                     false);
+  const uint32_t t2 = bobo::os::now_ms();
+  const uint32_t t3 = t2;
+#else
   const int s = l.s.brand;
   brand::icon(renderer, brand::Icon::Assistant, ir(l.keyX[0] - s / 2.0f), ir(l.keyY[0] - s / 2.0f), s, false);
   brand::icon(renderer, brand::Icon::Capsule, ir(l.keyX[1] - s / 2.0f), ir(l.keyY[1] - s / 2.0f), s, false);
@@ -214,6 +233,7 @@ void ArcMenuActivity::draw(uint32_t* bandMs, uint32_t* glyphMs, uint32_t* petMs)
   // 团子 inside the track, with its white halo over the page.
   pet::activeArt().drawCentered(&renderer, petPose(), l.petX, l.petY, l.s.petScale, l.s.petHalo);
   const uint32_t t3 = bobo::os::now_ms();
+#endif
   *bandMs = t1 - t0;
   *glyphMs = t2 - t1;
   *petMs = t3 - t2;

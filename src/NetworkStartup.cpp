@@ -976,6 +976,9 @@ void noteSaverRefusal() {
 void saverSettingChanged() { saverPermit.expire(); }
 
 bool backgroundAllowed() {
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+  return false;  // ELINK trimmed edition: manual-only networking
+#endif
   if (SETTINGS.powerSaver) return false;  // 超省电模式: no background network at all
   if (SETTINGS.wereadNetworkMode != CrossPointSettings::WEREAD_NETWORK_ONLINE) return false;
   {
@@ -986,6 +989,9 @@ bool backgroundAllowed() {
 }
 
 bool keepJoinedWanted() {
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+  return false;  // ELINK trimmed edition: radio turns off after manual task
+#endif
   return SETTINGS.wifiKeep == CrossPointSettings::WIFI_KEEP_ALWAYS && !SETTINGS.powerSaver && !cellular::selected() &&
          WIFI_STORE.getCredentialCount() > 0;
 }

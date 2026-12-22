@@ -120,7 +120,8 @@ class TtfEpdFont {
                             unsigned long fileSize);
   // regularOnly: every style draws this slot's regular face (one FreeType face for
   // the slot instead of up to four; a rare fallback glyph in bold text is regular).
-  void setChainSlot(uint8_t slot, uint16_t scalePermille, bool latinFirst, bool regularOnly = false);
+  void setChainSlot(uint8_t slot, uint16_t scalePermille, bool latinFirst, bool regularOnly = false,
+                    bool preferOverMain = false);
   void clearChain();
 
   // Visible size of a face, in permille of the em: the mean outline height of
@@ -234,6 +235,7 @@ class TtfEpdFont {
     uint16_t scalePermille = 1000;
     bool latinFirst = false;
     bool regularOnly = false;
+    bool preferOverMain = false;
     bool used = false;
     uint32_t size26_6 = 0;
     // Per-style faces, built on the first glyph this slot serves. Heap-held

@@ -266,7 +266,11 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   bool boboSetupComplete = false;
   // System update: pop up a "new version" prompt when the background BoBo
   // Cloud check-in reports one (never while reading).
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+  uint8_t autoCheckUpdates = 0;
+#else
   uint8_t autoCheckUpdates = 1;
+#endif
   // 设置 › 按键与手势 › 惯用手: the side the thumb-arc quick menu opens on with Up+Down (0 右手, 1 左手; the arc
   // swipe's own direction decides for swipes). Here, not at the end: it fills the padding
   // before skippedUpdateBuild, so SETTINGS keeps its size (static internal RAM +0 B; settings.json is keyed).
@@ -300,7 +304,11 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   };
 
   // Sleep screen settings
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+  uint8_t sleepScreen = COVER;
+#else
   uint8_t sleepScreen = TODAY_PAGE;
+#endif
   // Night mode: inverted output polarity, applied to every activity per
   // render by ActivityManager. The sleep screen opts out itself.
   uint8_t screenInverted = 0;

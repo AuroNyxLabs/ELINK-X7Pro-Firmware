@@ -198,7 +198,11 @@ bool isHiddenOrSidecar(const char* name) { return name[0] == '.'; }
 // Folders an OS keeps on the card, never books.
 bool isSystemFolder(const char* name) {
   static constexpr const char* kSystem[] = {"System Volume Information", "$RECYCLE.BIN", "RECYCLER", "LOST.DIR",
-                                            "FOUND.000", "Android", "Thumbs"};
+                                            "FOUND.000", "Android", "Thumbs"
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+                                            , "elink", "wallpapers", "notes"
+#endif
+  };
   for (const char* system : kSystem)
     if (strcasecmp(name, system) == 0) return true;
   return false;

@@ -1,59 +1,114 @@
-# BoBoOS 墨水屏固件
+# ELINK OS · 墨云芯 X7 Pro 离线长续航固件（主固件仓）
 
-BoBoOS 让一块墨水屏既是离线阅读器，也是随手记事的地方：在 TF 卡里放一本 EPUB 或 TXT 就能开始读；联网后，可以下载微信读书章节、同步阅读进度，或把一段语音记成闪念胶囊。BoBo 账号和云服务用于联网功能，不是阅读本地文件的前提。本仓库只提供设备固件、[应用 SDK](app-sdk/README.md) 和本地开发工具。BoBoCloud 服务端、网页部署和托管商店的发布工具不在此源码预览内。
+[简体中文](#简体中文) | [English](#english) | [上游 BoBoOS 原始说明](README-UPSTREAM.md)
 
-## 先找到你的设备
+> **默认离线 · 极致续航 · 可自由定制的 Windows Phone 风格非对称墨水屏桌面**
+>
+> 基于 [BoBo-Firmware](https://github.com/xzgzszrh/BoBo-Firmware) (`v2.5.7`, MPL-2.0) 与 [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader) (MIT) 深度定制开发。
+> 配套思澈 SF32LB57 板级编译仓：[AuroNyxLabs/ELINK-X7Pro-Sifli](https://github.com/AuroNyxLabs/ELINK-X7Pro-Sifli)
 
-| 设备 | 构建目标 | 从哪里开始 |
-| --- | --- | --- |
-| Metalio E-Ink 4 · 3.97 英寸 · ESP32-S3 | `metalio_eink4` | 本仓库，PlatformIO |
-| Metalio E-Ink 4 Plus · 4.7 英寸 · ESP32-S31 | `metalio_eink4plus` | 本仓库，PlatformIO；工具链与上一行不同 |
-| 墨云芯 · 思澈 SF32LB57 | `project-ab` | 配套仓 `bobo-sifli` 的 README 和 `tools/build-unified.ps1` |
+---
 
-**版本状态：2.5.7（build 215）源码集成预览，不是刷机包。** 本次以 Metalio Plus 的出货版 b215 为基线，合入乐鑫与思澈共用的应用入口。FreeInk SDK 版本由本提交的 `freeink-sdk` 子模块锁定；运行 `git ls-tree HEAD freeink-sdk` 可查看完整提交号。Plus 保留锁屏后的 30 分钟待机窗口、到期的电池关机／USB 供电分流，以及跨深睡的电量记录。相同版本号不代表它是先前发布的 Plus 镜像；旧版构建记录也不能代替本次三板编译或真机验收。简书 Y1 和两款 E39P1 有独立内测线，不在本表的验收范围里。不要仅凭屏幕尺寸、版本号或芯片名互刷镜像。具体验证项和结果记录方式见[设备预览版验证清单](docs/testing/developer-preview.md)。
+## 简体中文
 
-## 构建 Metalio 固件
+### 一、为什么做这个固件？
 
-需要 Git、Python（建议与 CI 相同的 3.13）和 [pioarduino](https://github.com/pioarduino/platformio-core) 版 PlatformIO Core。以下命令从本仓库根目录运行，不会连接或写入设备。建议在独立 Python 虚拟环境中安装构建工具。
+墨云芯 X7 Pro（思澈 SF32LB57 + 4.7 英寸 684×1216 E0470A03 墨水屏）拥有极佳的机身手感与翻页速度，但原厂系统偏向云端、AI 语音和固定布局。**ELINK Edition** 以「**回归纯粹阅读、掌控无线电与数据主权、超越标称续航、高度可玩可定制**」为原则重构了系统体验：
 
-```sh
-git submodule update --init --recursive
-python -m pip install "pioarduino==6.1.19" -r requirements.txt
-```
+1. **有界 Windows Phone 非对称方块首页（支持 `5–12` 块动态布局）**
+   - **开箱即用（默认 8 块精简阅读布局）**：无需任何云账号、后端服务器或外部配置，装上就能用：
+     - `正在阅读`（真实 EPUB 图书封面大图，固定首位）
+     - `书架`、`阅读统计`、`番茄钟`、`传书`、`夜间`、`应用`、`设置`
+   - **可选内建进阶模块**（随需开关）：
+     - `背单词`：内置离线 **FSRS-5** 记忆曲线背词系统（双键「认识 / 不认识」、音节分割点、双标签零截断翻页详情、支持离线 MP3 英音发音）。
+     - `今日待办`：离线可勾选待办清单（完成带删除线，本地修改队列化）。
+     - `本地同步`：手动一键局域网 HTTP 同步与校时（同步完立即硬断 Wi-Fi，默认零后台联网）。
+   - **支持第三方应用固定到首页（`app:<id>`）**：未来安装更多 Lua 轻应用或原生 ELF 应用（兼容 BoBo App SDK API 1–8）时，系统自动发现并允许把常用应用固定为首页方块（上限 `12` 块），其余应用全部归入 `应用` 抽屉。
+   - **防锁死与不撞缝排版**：核心三项（`正在阅读`、`书架`、`设置`）不可误删；从 `5` 块到 `12` 块每一档都配有独立交错非对称瀑布流几何算法（屏幕利用率 `92.3%–95.9%`，最小方块 `156×175 px`，相邻区域永不共列缝）。
 
-`freeink-sdk` 是固定提交的子模块。仓库采用并列布局：`bobo-firmware.git` 和 BoBo 使用的 `freeink-sdk.git` 放在同一命名空间下。请通过 Git 克隆而不是下载源码 ZIP；若缺少 SDK 提交，检查该配套仓的地址和读取权限，**不要**使用 `git submodule update --remote` 或改用 SDK 的最新 `main`。
+2. **设备端可视化自定义 + TF 卡 JSON 配置**
+   - **机身直接改**：进入 **`设置 › 显示与锁屏 › 首页 › 首页方块布局`**，触控即可：
+     - 增删方块（严格受 `5–12` 上下限保护）
+     - 调节排列顺序（`上` / `下`，靠前槽位自动获得更大方块面积）
+     - 独立切换每个方块的 **`黑底` / `白底`**（阴阳反差自由配）
+     - 一键切换 **`精简 8块`** 与 **`全功能 11块`** 预设
+   - **开发者 JSON 配置**：自动同步持久化至 TF 卡 `/elink/home_layout.json`，支持直接编辑、版本管理与社区分享：
+     ```json
+     {
+       "version": 1,
+       "min_tiles": 5,
+       "max_tiles": 12,
+       "tiles": [
+         { "id": "reading",  "black": false },
+         { "id": "shelf",    "black": true  },
+         { "id": "stats",    "black": false },
+         { "id": "pomodoro", "black": true  },
+         { "id": "transfer", "black": false },
+         { "id": "invert",   "black": true  },
+         { "id": "apps",     "black": false },
+         { "id": "settings", "black": true  }
+       ]
+     }
+     ```
+     固定第三方应用示例：`{ "id": "app:your-app-slug", "black": true, "label": "自定义名称" }`。
 
-第一次构建需要下载工具链和依赖。Plus 还通过 ESP-IDF Component Manager 解析组件；只有锁文件或从别处复制的 `managed_components` 目录，不保证能离线配置。Windows 请在新建的环境中安装工具，不要直接搬动旧的 Python 虚拟环境。
+3. **深度续航与电源架构优化**
+   - **默认彻底离线**：无云端账号、无 AI 语音/闪念胶囊后台、无定时扫描与心跳（`WIFI powered=0`）。
+   - **翻页间隙硬件 DEEP 深度休眠**：配合板级仓电源补丁，X7 Pro 真机实测待机 **硬件 DEEP 休眠驻留率达 `97.35%`**，空闲自动降频至 `48 MHz`，电池 ADC 采样周期优化至 `60 s`，彻底消除电池冷启动 120 秒满载空转。
+   - **全局统一被动式「电池内百分比」胶囊**：首页、书架、设置、应用、传书及阅读器底栏完全统一，严格被动随交互重绘（零定时刷屏唤醒），充电闪电标直接绑定真实硬件充电引脚（`powerManager.isCharging()`），拔线或充满不虚标。
 
-两个 Metalio 目标使用不同代的 ESP 工具链。构建两者时，要给它们不同的 PlatformIO Core 目录，避免框架相互覆盖。例如在 PowerShell 中：
+4. **全系统统一 SemiBold 字重与极简先天八卦锁屏**
+   - 全系统 UI 字体统一流式加载完整 20,902 字 `BoBoSerifSC-Regular.ttf` 并施加均匀 `em/30` SemiBold（`~600`）轮廓加粗，彻底消除中英文与粗细混排；阅读器正文字体保持独立可调。
+   - 默认待机锁屏为纯净居中 **先天八卦 · 太极阴阳**（无文字、无时钟、零 RTC 唤醒），也可在 `设置 › 显示与锁屏 › 锁屏` 自由切回图书封面或自定义壁纸。
 
-```powershell
-$env:PLATFORMIO_CORE_DIR = "$HOME/.platformio-bobo-s3"
-pio run -e metalio_eink4
+### 二、可选 TF 卡扩展目录（零隐私硬编码）
 
-$env:PLATFORMIO_CORE_DIR = "$HOME/.platformio-bobo-s31"
-pio run -e metalio_eink4plus
-```
+本仓库不包含任何个人书籍、词库、Token 或私有 IP：
 
-在 Linux/macOS shell 中可把环境变量写在各条命令前，如 `PLATFORMIO_CORE_DIR="$HOME/.platformio-bobo-s3" pio run -e metalio_eink4`。平台版本和编译选项以 [`platformio.ini`](platformio.ini) 为准。默认的应用镜像是 `.pio/build/<目标>/firmware.bin`；它不是可在任意地址写入的整机镜像。
+- `/elink/home_layout.json`：首页方块布局（在设置里修改时自动生成）。
+- `/elink/decks/ielts_3661.tsv` + `.idx`（可选离线词库）：Tab 分隔列为 `id\tword\tsyllables\tphonetic\tpos\tmeaning\tex_en\tex_zh\troots\tmemory`；可选离线发音音频放于 `/elink/audio/<id/100:02d>/<id:04d>.mp3`。
+- `/.epd/box_config.cfg` + `/.epd/x7_box_token.tok`（可选自托管局域网同步）：
+  - `box_config.cfg` 写入你自己的局域网服务地址，例如 `192.168.1.10:8790`
+  - `x7_box_token.tok` 写入 Bearer Token（系统绝不打印日志或回显）
+  - 协议接口：`GET /v1/health`（返回 `{"server_epoch": <unix秒>}` 即时同步设备时钟）、`GET /v1/x7/today.json`、`POST /v1/x7/ops`。
 
-### 设备端云地址（可选）
+### 三、如何编译？
 
-默认构建不连接 BoBo 自营服务。要连接兼容的自托管服务，把本仓的 [`.env.example`](.env.example) 复制为根目录 `.env`，仅设置 `BOBO_CLOUD_URL`，例如 `https://reader.example.invalid:8443`（示意域名）。地址只接受 HTTPS 源站，不带账号、路径或查询参数。PlatformIO 也可用 `BOBO_DEVICE_ENV_FILE` 指定另一个文件；显式指定不存在或非法的文件会终止构建。思澈构建应从板仓用 `-EnvFile` 显式传入设备配置，不会自动从锁定源码旁查找 `.env`。
+请前往配套思澈板级仓 [**AuroNyxLabs/ELINK-X7Pro-Sifli**](https://github.com/AuroNyxLabs/ELINK-X7Pro-Sifli) 查看完整的 macOS Apple Silicon / Linux 编译指南与 A/B 分区安全刷机边界说明。
 
-该地址在编译时写入固件，**不是秘密，也不是运行时切换账号的设置**。不要传服务端 `.env`、数据库口令、签名密钥、服务商 API key 或设备令牌。改域名或端口会切换设备的云身份；测试不同部署请使用独立测试设备或干净的数据卡，以免混用本地应用缓存。设备上的 OPDS、KOReader 和第三方账号仍按各自设置使用。没有 BoBo 云也不影响本地阅读和局域网传书。
+---
 
-## 改共享功能，还是做应用？
+## English
 
-- **改固件**：阅读器、书库、事项和应用行为主要在 [`src/`](src/) 和 [`lib/`](lib/)。两个平台入口都调用 [`src/app/SharedApp.h`](src/app/SharedApp.h) 的应用层步骤。新增后台任务不要只接在乐鑫的 `loop()` 里。改完共享代码后，也要在 `bobo-sifli` 更新 `app/fwsrc.lock`，按它的 README 验证思澈目标；思澈不需要再给共享快照叠补丁。
-- **做应用**：不必重新编固件。请从[应用 SDK 入口](app-sdk/README.md)选择快速上手、应用规范、示例及本地模拟器的构建说明。应用能调用哪些能力取决于机型和固件 API 版本。
-- **了解设备功能**：[微信读书](docs/weread-app.md) · [局域网传书](docs/webserver.md) · [SD 卡字体](docs/sd-card-fonts.md) · [今日页和事项](docs/today-home.md)。
+### Overview
 
-## 贡献、许可与致谢
+**ELINK Edition** is an offline-first, ultra-endurance custom firmware fork for **MoYunXin X7 Pro** (SiFli `SF32LB57`, 4.7" `684×1216` E0470A03 E-Ink panel), built on [BoBo-Firmware](https://github.com/xzgzszrh/BoBo-Firmware) (`v2.5.7`, MPL-2.0) and [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader) (MIT).
+Companion board repository: [AuroNyxLabs/ELINK-X7Pro-Sifli](https://github.com/AuroNyxLabs/ELINK-X7Pro-Sifli).
 
-改动和问题报告请走 [BoBoOS 贡献指南](CONTRIBUTING.md)；涉及凭据、个人数据或漏洞的报告，请使用[安全报告渠道](SECURITY.md)，不要附在公开议题里。
+### Key Features
 
-本仓库的 BoBoOS 原创代码以 MPL-2.0 发布，见 [LICENSE](LICENSE)；上游 CrossPoint Reader 的 MIT 原件见 [licenses/MIT-CrossPoint-Reader.txt](licenses/MIT-CrossPoint-Reader.txt)。随源码提供或在构建时链接的库、字体和厂商组件各有自己的许可，见 [NOTICE.md](NOTICE.md) 及相应组件随附的文件。根许可证不是整机镜像的统一分发许可。
+1. **Bounded Windows Phone Asymmetric Metro Home (`5–12` Tiles)**
+   - **Clean Public Default (8 Tiles)**: Ready out of the box with zero cloud accounts or servers — `Reading (Live EPUB Cover)`, `Bookshelf`, `Reading Stats`, `Pomodoro`, `Transfer`, `Night Mode`, `Apps`, `Settings`.
+   - **Optional Built-In Power Modules**: Toggle anytime — Offline **FSRS-5** Vocabulary Card (`vocab`), Checkable Todos (`todos`), and One-Shot Manual LAN Sync (`sync`).
+   - **Third-Party Lua / ELF App Pinning**: Any installed app under `/apps/<slug>/` (BoBo App SDK API 1–8) is automatically discovered and can be pinned as `"app:<slug>"` up to `MAX = 12` tiles, while `Apps` holds the full launcher.
+   - **Dedicated Staggered Masonry (`N = 5..12`)**: Core tiles (`reading`, `shelf`, `settings`) are protected from accidental lockout. Every tile count `5..12` uses its own asymmetric staggered geometry (`92.3%–95.9%` screen fill, minimum tile `156×175 px`, zero repeated vertical seams).
 
-- 感谢 [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader) 的作者和贡献者。BoBoOS 的阅读器由该项目发展而来，沿用了 EPUB 阅读、文件传输和设置等基础实现；原作者的版权声明保留在许可证和相应源码中。
-- 感谢 [FreeInk SDK](https://github.com/Free-Ink/freeink-sdk) 的维护者与社区提供墨水屏硬件支持，也感谢字体、排版和图形库的贡献者。第三方组件的完整归属以各自随附声明为准。
+2. **In-Device Layout Editor & Developer JSON (`/elink/home_layout.json`)**
+   - On device: **Settings › Display & Lock › Home › 首页方块布局** — toggle tiles within `5–12`, reorder priority (earlier = larger area), flip **Black / White** polarity independently per tile, or switch presets (`8-tile Reader` / `11-tile Full`).
+   - Developers can also version-control or share `/elink/home_layout.json` directly on the TF card.
+
+3. **Ultra-Endurance E-Ink Power Architecture**
+   - Strictly offline by default (`WIFI powered=0`, zero AI voice/cloud daemons, zero background timers).
+   - Paired with [ELINK-X7Pro-Sifli](https://github.com/AuroNyxLabs/ELINK-X7Pro-Sifli): measured **`97.35%` hardware DEEP sleep residency** at idle, `48 MHz` idle CPU scaling, `60 s` battery ADC sampling, and zero 120-second cold-boot busy-spin on battery.
+   - Unified passive percentage-inside-battery capsule across Home, Settings, Bookshelf, Apps, Transfer, and Reader status bar (zero periodic timer redraws; charging indicator bound to the real hardware charger STAT pin).
+
+4. **Uniform SemiBold UI Typography & Pure Bagua Sleep Screen**
+   - Uniform `em/30` SemiBold (`~600`) outline weight across all 20,902 CJK + Latin UI glyphs; reader fonts remain independent.
+   - Default sleep screen: pure centered **Bagua Taiji** (zero text, zero clock, zero RTC wakeups); switchable to Book Cover or custom wallpaper in Settings.
+
+### License & Attribution
+
+- ELINK modifications and upstream BoBoOS contributions: **MPL-2.0** ([LICENSE](LICENSE)).
+- Upstream CrossPoint Reader components: **MIT** ([licenses/MIT-CrossPoint-Reader.txt](licenses/MIT-CrossPoint-Reader.txt)).
+- Fonts: **SIL OFL 1.1** ([assets/fonts/OFL.txt](assets/fonts/OFL.txt)).
+- Full third-party notices: [NOTICE.md](NOTICE.md) and [README-UPSTREAM.md](README-UPSTREAM.md).

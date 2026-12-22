@@ -1328,6 +1328,9 @@ void TodayHomeUi::drawRows(int y) {
 }
 
 void TodayHomeUi::drawFooter() {
+#if defined(ELINK_TRIMMED_BOBO) && ELINK_TRIMMED_BOBO
+  return;
+#else
   const int smallH = lineH(renderer, SMALL_FONT_ID);
   chrome::rule(renderer, side_, footerRule_, right_ - side_);
   const int y = footerRule_ + kFooterGap;
@@ -1374,4 +1377,5 @@ void TodayHomeUi::drawFooter() {
   stop.kind = HitKind::Capsules;
   stops_.insert(stops_.end() - (plan_ != Plan::SignedOut && today_.valid ? 1 : 0),
                 Target{Rect{side_, y - kGap / 2, chevronRight - side_, smallH + kGap}, stop});
+#endif
 }
