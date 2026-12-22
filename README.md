@@ -76,6 +76,14 @@
 
 请前往配套思澈板级仓 [**AuroNyxLabs/ELINK-X7Pro-Sifli**](https://github.com/AuroNyxLabs/ELINK-X7Pro-Sifli) 查看完整的 macOS Apple Silicon / Linux 编译指南与 A/B 分区安全刷机边界说明。
 
+### 四、特别致谢
+
+本项目完全站在巨人肩膀上完成二次开发，由衷感谢以下开源项目与开发者们的无私奉献：
+
+- **衷心感谢 [BoBo OS](https://github.com/xzgzszrh/BoBo-Firmware) 与 [BoBo-Sifli](https://github.com/xzgzszrh/BoBo-Sifli) 的作者 `xzgzszrh` 及各位贡献者**：本项目核心固件架构、墨水屏 16 阶波形管线、触控手势与轻应用 SDK 均基于 BoBo OS 开源基线二次开发，没有他们的扎实工程与开放精神，就没有本固件。
+- **衷心感谢思澈科技（[OpenSiFli](https://github.com/OpenSiFli)）**：感谢开源 [SiFli-SDK](https://github.com/OpenSiFli/SiFli-SDK) 与 [SiFli-EPD-Platform](https://github.com/OpenSiFli/SiFli-EPD-Platform)，让社区开发者得以在 SF32LB57 墨水屏平台上自由探索硬件底层、低功耗与显示驱动。
+- **感谢 [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader) 与 [FreeInk SDK](https://github.com/Free-Ink/freeink-sdk) 社区**：提供了优秀的 EPUB 排版阅读引擎、字体渲染与硬件抽象基础。
+
 ---
 
 ## English
@@ -106,8 +114,15 @@ Companion board repository: [AuroNyxLabs/ELINK-X7Pro-Sifli](https://github.com/A
    - Uniform `em/30` SemiBold (`~600`) outline weight across all 20,902 CJK + Latin UI glyphs; reader fonts remain independent.
    - Default sleep screen: pure centered **Bagua Taiji** (zero text, zero clock, zero RTC wakeups); switchable to Book Cover or custom wallpaper in Settings.
 
-### License & Attribution
+### Acknowledgements & License
 
+This project is a derivative open-source fork standing on the shoulders of extraordinary upstream work. Deepest gratitude to:
+
+- **[BoBo OS](https://github.com/xzgzszrh/BoBo-Firmware) & [BoBo-Sifli](https://github.com/xzgzszrh/BoBo-Sifli) (`xzgzszrh` and contributors)** — whose MPL-2.0 open-source firmware, E-Ink grayscale pipeline, touch gestures, and App SDK form the foundation of this project.
+- **SiFli / [OpenSiFli](https://github.com/OpenSiFli)** — for open-sourcing [SiFli-SDK](https://github.com/OpenSiFli/SiFli-SDK) and [SiFli-EPD-Platform](https://github.com/OpenSiFli/SiFli-EPD-Platform), making community firmware engineering on `SF32LB57` possible.
+- **[CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader)** (MIT) and **[FreeInk SDK](https://github.com/Free-Ink/freeink-sdk)** contributors for the EPUB reader engine and display libraries.
+
+**Licenses:**
 - ELINK modifications and upstream BoBoOS contributions: **MPL-2.0** ([LICENSE](LICENSE)).
 - Upstream CrossPoint Reader components: **MIT** ([licenses/MIT-CrossPoint-Reader.txt](licenses/MIT-CrossPoint-Reader.txt)).
 - Fonts: **SIL OFL 1.1** ([assets/fonts/OFL.txt](assets/fonts/OFL.txt)).

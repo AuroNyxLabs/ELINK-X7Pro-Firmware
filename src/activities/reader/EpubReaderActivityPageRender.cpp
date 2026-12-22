@@ -101,7 +101,8 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   const bool manualRefreshPending = forcedRefreshPending;
   forcedRefreshPending = false;
   const bool cleanImageBasePending = manualRefreshPending || pagesUntilFullRefresh <= 1;
-  const bool needsTextGrayscale = SETTINGS.textAntiAliasing && !showSlowTurnHint_ && !fastTurnFrame_;
+  const bool textAaAllowed = SETTINGS.textAntiAliasing && !display.isInverted();
+  const bool needsTextGrayscale = textAaAllowed && !showSlowTurnHint_ && !fastTurnFrame_;
   if (!needsTextGrayscale) aaCatchUpFrame_ = false;  // AA switched off since it was asked for: a plain redraw
 #if BOBO_DISPLAY_INK4
   // 16-level text in one pass (HalDisplay::displayInk4; the single-pass page without
@@ -160,12 +161,12 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   textGraysSupported = textGraysSupported || display.supportsInk4();
 #endif
   // A page shown B/W for speed owes its grays: loop() asks for them again once the reader is still.
-  aaPageOwed_ = AaCatchUp::owed(SETTINGS.textAntiAliasing, fastTurnFrame_, showSlowTurnHint_, false, pageHasImages,
+  aaPageOwed_ = AaCatchUp::owed(textAaAllowed, fastTurnFrame_, showSlowTurnHint_, false, pageHasImages,
                                 textGraysSupported);
   // Grays skipped for memory are owed once; a catch-up that hits the same wall leaves the page B/W.
   const auto oweForMemory = [&] {
     if (!aaCatchUpFrame_)
-      aaPageOwed_ = AaCatchUp::owed(SETTINGS.textAntiAliasing, false, false, true, pageHasImages, textGraysSupported);
+      aaPageOwed_ = AaCatchUp::owed(textAaAllowed, false, false, true, pageHasImages, textGraysSupported);
   };
   const bool tiledGrayscale = needsAnyGrayscale && grayscale.stripUploads;
   // Paper Mono only (no other panel combines): defer the B/W base activation so
