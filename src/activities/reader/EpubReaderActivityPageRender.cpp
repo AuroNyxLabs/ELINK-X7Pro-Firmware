@@ -91,6 +91,31 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   const auto tPrewarm = bobo::time::millis();
   highlights_.prepare(*page, renderer, fontId, orientedMarginLeft, orientedMarginTop);
 
+#if ELINK_TRIMMED_BOBO
+  wordHits_.clear();
+  for (const auto& el : page->elements) {
+    if (el->getTag() != TAG_PageLine) continue;
+    const auto* line = static_cast<const PageLine*>(el.get());
+    const auto* block = line->getBlock();
+    if (!block || !block->valid()) continue;
+    for (uint16_t i = 0; i < block->wordCount() && wordHits_.size() < 512; ++i) {
+      const char* raw = block->wordText(i);
+      const auto alpha = [](char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); };
+      const char* p = raw;
+      while (*p && !alpha(*p)) ++p;
+      if (!*p) continue;
+      const char* start = p;
+      while (alpha(*p) || ((*p == 39 || *p == '-') && alpha(p[1]))) ++p;
+      if (p-start > 48) continue;
+      std::string word(start, p-start);
+      int x = orientedMarginLeft + line->xPos + block->wordXpos(i);
+      if (start != raw) x += renderer.getTextAdvanceX(fontId, std::string(raw,start-raw).c_str(), block->wordStyle(i));
+      const int y = orientedMarginTop + line->yPos + block->getRubyShift(renderer.getFontAscenderSize(fontId));
+      const int w = renderer.getTextAdvanceX(fontId, word.c_str(), block->wordStyle(i));
+      wordHits_.push_back({int16_t(x), int16_t(y), int16_t(w), int16_t(renderer.getTextHeight(fontId)), std::move(word)});
+    }
+  }
+#endif
   const bool pageHasImages = page->hasImages();
   // An inline icon (a footnote's note mark, ~48 px) decodes in ~15 ms and its grays leave no
   // ghost worth a cleanup: only a picture gets the placeholder frame before it (a whole extra

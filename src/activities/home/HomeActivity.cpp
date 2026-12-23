@@ -859,6 +859,7 @@ void HomeActivity::loop() {
     char curSync[96] = {};
     if (elink_box_get_status) elink_box_get_status(curSync, sizeof(curSync));
     if (busyNow != wasBusy || strcmp(curSync, lastSyncStr) != 0) {
+      if (wasBusy && !busyNow && deck.clips) deck.indexLoaded = false;
       wasBusy = busyNow;
       snprintf(lastSyncStr, sizeof(lastSyncStr), "%s", curSync);
       dirty = true;
@@ -967,6 +968,20 @@ void HomeActivity::loop() {
       const int w = renderer.getScreenWidth();
       const int h = renderer.getScreenHeight();
 
+      if (mode == elink_metro::ScreenMode::Decks) {
+        if (ty < 96) mode = elink_metro::ScreenMode::Home;
+        else if (tx >= 36 && tx < w - 36 && ((ty >= 160 && ty < 310) || (ty >= 350 && ty < 500))) {
+          const bool clips = ty >= 350;
+          if (deck.clips != clips) {
+            deck = elink_metro::DeckState{};
+            deck.clips = clips;
+          }
+          openNextStudyCard(-1);
+          dirty = true;
+        }
+        requestUpdate();
+        return;
+      }
       if (mode == elink_metro::ScreenMode::Home) {
         elink_metro::buildDynamicTiles(w, h, layoutStore.tiles, tiles);
         for (const auto& t : tiles) {
@@ -986,7 +1001,7 @@ void HomeActivity::loop() {
             return;
           }
           if (t.id == "vocab") {
-            openNextStudyCard(-1);
+            mode = elink_metro::ScreenMode::Decks;
             requestUpdate();
             return;
           }
@@ -1389,6 +1404,16 @@ void HomeActivity::render(RenderLock&&) {
     }
     std::vector<elink_metro::PlacedTile> tiles;
     switch (mode) {
+      case elink_metro::ScreenMode::Decks: {
+        const int w = renderer.getScreenWidth();
+        renderer.clearScreen();
+        renderer.drawText(UI_12_FONT_ID, 24, 30, "< 首页", true);
+        renderer.drawCenteredText(UI_12_FONT_ID, 30, "选择单词本", true, EpdFontFamily::BOLD);
+        elink_metro::drawPillButton(renderer, 36, 160, w-72, 150, 16, UI_12_FONT_ID, "雅思 · 3661 词", true);
+        elink_metro::drawPillButton(renderer, 36, 350, w-72, 150, 16, UI_12_FONT_ID, "阅读划词", false);
+        renderer.drawCenteredText(UI_10_FONT_ID, 556, "阅读时长按英文单词，加入后同步制卡", true);
+        break;
+      }
       case elink_metro::ScreenMode::AnkiStudy:
         elink_metro::drawAnkiStudy(renderer, deck, currentCard, ankiPhase, showHintExample, lastWasKnow, lastDeltaMin,
                                    cardTab, cardPage, cardTotalPages);

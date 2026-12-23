@@ -17,6 +17,7 @@
 #include "activities/boboread/BoBoTitleFont.h"
 #include "activities/home/ElinkDeck.h"
 #include "activities/home/ElinkHomeLayout.h"
+#include "components/ElinkBatteryWidget.h"
 #include "components/PlannerUi.h"
 #include "fontIds.h"
 
@@ -138,46 +139,10 @@ inline void drawSpeakerIcon(GfxRenderer& r, int x, int y, bool black) {
   r.drawLine(x + 21, y + 10, x + 18, y + 17, black);
 }
 
-// Crisp iOS-style Battery Capsule with Percentage Inside (passive draw only, zero timer wake!).
+// Crisp geometric-sans Battery Capsule with Percentage Inside (passive draw only, zero timer wake!).
 // Returns total width consumed (right-aligned at rightX).
 inline int drawBatteryInside(GfxRenderer& r, int rightX, int y, int pct, bool charging) {
-  pct = std::clamp(pct, 0, 100);
-  const int bw = 58;
-  const int bh = 30;
-  const int nubW = 4;
-  const int nubH = 12;
-  const int bx = rightX - bw - nubW - 2;
-  const bool solid = (pct > 20 || charging);
-
-  if (solid) {
-    r.fillRoundedRect(bx, y, bw, bh, 7, Color::Black);
-  } else {
-    r.fillRoundedRect(bx, y, bw, bh, 7, Color::White);
-    r.drawRoundedRect(bx, y, bw, bh, 2, 7, true);
-  }
-  // Right positive terminal nub
-  r.fillRoundedRect(bx + bw + 2, y + (bh - nubH) / 2, nubW, nubH, 2, Color::Black);
-
-  // Centered percentage digits inside capsule
-  char num[8];
-  snprintf(num, sizeof(num), "%d", pct);
-  const int tw = r.getTextWidth(SMALL_FONT_ID, num);
-  const int lh = r.getLineHeight(SMALL_FONT_ID);
-  r.drawText(SMALL_FONT_ID, bx + (bw - tw) / 2, y + (bh - lh) / 2 - 1, num, !solid);
-
-  int totalW = bw + nubW + 2;
-  if (charging) {
-    // Crisp solid lightning bolt immediately left of battery capsule
-    const int lx = bx - 14;
-    const int ly = y + 7;
-    r.drawLine(lx + 6, ly + 0, lx + 2, ly + 8, true);
-    r.drawLine(lx + 7, ly + 0, lx + 3, ly + 8, true);
-    r.drawLine(lx + 2, ly + 8, lx + 8, ly + 8, true);
-    r.drawLine(lx + 7, ly + 8, lx + 3, ly + 16, true);
-    r.drawLine(lx + 8, ly + 8, lx + 4, ly + 16, true);
-    totalW += 16;
-  }
-  return totalW;
+  return elink_ui::drawBatteryCapsuleHome(r, rightX, y, pct, charging);
 }
 
 inline void drawClipped(GfxRenderer& r, int fontId, int x, int y, int maxW, const char* s, bool blackText,
@@ -412,7 +377,7 @@ inline void drawAnkiStudy(GfxRenderer& r, const DeckState& dk, const WordCard& c
   r.fillRect(20, 92, w - 40, 2, true);
 
   if (dk.totalWords() == 0) {
-    drawWrapped(r, UI_12_FONT_ID, 40, h / 2 - 40, w - 80, 3, "未找到词库文件 /elink/decks/ielts_3661.idx", true);
+    drawWrapped(r, UI_12_FONT_ID, 40, h / 2 - 40, w - 80, 3, dk.clips ? "暂无卡片。长按英文单词加入 Anki，再回首页同步。" : "未找到雅思词库", true);
     return;
   }
 

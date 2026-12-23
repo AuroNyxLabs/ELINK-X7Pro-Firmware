@@ -107,7 +107,7 @@ class OptionPopup {
           // Tap released on an option: select it, fire, dismiss.
           selectedIndex = event.value;
           active = false;
-          if (onSelectCallback) onSelectCallback(selectedIndex);
+          if (auto callback = onSelectCallback) callback(selectedIndex);
           haptic_feedback::touchAction();
           requestUpdate();
           return true;
@@ -153,7 +153,7 @@ class OptionPopup {
       return true;
     } else if (input.wasReleased(MappedInputManager::Button::Confirm)) {
       active = false;
-      if (onSelectCallback) onSelectCallback(selectedIndex);
+      if (auto callback = onSelectCallback) callback(selectedIndex);
       requestUpdate();
       return true;
     } else if (input.wasReleased(MappedInputManager::Button::Back)) {

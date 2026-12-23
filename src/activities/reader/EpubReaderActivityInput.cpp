@@ -1,4 +1,7 @@
 #include <BoardConfig.h>
+#if ELINK_TRIMMED_BOBO
+#include "activities/home/ElinkDeck.h"
+#endif
 #include <bobo/time.h>
 #include <GfxRenderer.h>
 #include <bobo/storage.h>
@@ -63,6 +66,35 @@ void EpubReaderActivity::loop() {
   flushProgress(false);
   if (handleMissingChapter()) return;
   if (runStartPanel()) return;
+#if ELINK_TRIMMED_BOBO
+  int wx, wy;
+  if (overlay == Overlay::None && section && !pageBufferStale && mappedInput.wasScreenLongPress(wx, wy)) {
+    std::string word;
+    {
+      RenderLock lock;
+      for (const auto& hit : wordHits_) {
+        if (wx >= hit.x && wx < hit.x + hit.w && wy >= hit.y && wy < hit.y + hit.h) {
+          word = hit.word;
+          break;
+        }
+      }
+    }
+    if (!word.empty()) {
+      openOverlay(Overlay::Toolbar);
+      static const char* actions[] = {"加入 Anki · 阅读划词", "取消"};
+      overlayPopup.show(word.c_str(), actions, 2, 0, [this,word](int choice) {
+        if (choice != 0) return;
+        const std::string op = R"({"type":"clip","word":")" + word + R"("})";
+        const bool saved = elink_metro::appendOutboxOp(op.c_str());
+        static const char* ok[] = {"确定"};
+        overlayPopup.showMessage(word.c_str(), saved ? "已加入队列，回首页同步制卡" : "未保存，请检查存储或同步后重试",
+                                 ok, 1, 0, [](int) {});
+      });
+      paintOverlayPopup();
+    }
+    return;
+  }
+#endif
   int pendingTouchX = 0, pendingTouchY = 0;
   const bool hasPendingTouch = mappedInput.wasScreenTapped(pendingTouchX, pendingTouchY);
   if (hasPendingTouch) MappedInputManager::injectTap(pendingTouchX, pendingTouchY);
@@ -254,7 +286,13 @@ void EpubReaderActivity::loop() {
   }
 
   constexpr unsigned long kMinManualTurnGapMs = 200;
+#if BOBO_DISPLAY_INK4
+  // Single-pass 16-level ink4 renders at near-BW speed on SiFli: only drop to raw B/W during
+  // true rapid-fire page scrubbing (<350 ms), eliminating the 700 ms delayed AA catch-up text flash!
+  constexpr unsigned long kQuickTurnMs = 350;
+#else
   constexpr unsigned long kQuickTurnMs = 1500;  // a turn this soon after the last skips the grays
+#endif
   const bool turnGuardActive = RenderLock::peek() || (bobo::time::millis() - lastPageTurnTime) < kMinManualTurnGapMs;
   auto [prevTriggered, nextTriggered, fromTilt] = ReaderUtils::detectPageTurn(mappedInput);
   prevTriggered = prevTriggered || touch.prev;

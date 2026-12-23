@@ -70,7 +70,7 @@ enum class TileId : int8_t {
   Count
 };
 
-enum class ScreenMode : uint8_t { Home = 0, AnkiStudy, VocabList, Todos };
+enum class ScreenMode : uint8_t { Home = 0, Decks, AnkiStudy, VocabList, Todos };
 enum class AnkiPhase : uint8_t { Prompt = 0, Result, Done };
 
 struct TileRect {
@@ -102,6 +102,10 @@ struct StudiedEntry {
 };
 
 struct DeckState {
+  bool clips = false;
+  const char* tsv() const { return clips ? "/elink/decks/reading.tsv" : kTsvPath; }
+  const char* cfg() const { return clips ? "/elink/decks/reading.cfg" : kCfgPath; }
+  const char* fsrsPath() const { return clips ? "/elink/decks/reading.fsrs" : kFsrsPath; }
   static constexpr const char* kIdxPath = "/elink/decks/ielts_3661.idx";
   static constexpr const char* kTsvPath = "/elink/decks/ielts_3661.tsv";
   static constexpr const char* kFsrsPath = "/elink/decks/ielts_3661.fsrs";
@@ -241,10 +245,10 @@ inline void trim(std::string& s) {
   if (i) s.erase(0, i);
 }
 
-inline void writeAtomic(const char* dir, const char* tmpPath, const char* finalPath, const std::string& content) {
+inline bool writeAtomic(const char* dir, const char* tmpPath, const char* finalPath, const std::string& content) {
   bobo::storage::ensureDirectoryExists(dir);
   bobo::storage::File f;
-  if (!bobo::storage::openFileForWrite("ELINK", tmpPath, f)) return;
+  if (!bobo::storage::openFileForWrite("ELINK", tmpPath, f)) return false;
   size_t off = 0;
   bool ok = true;
   while (off < content.size()) {
@@ -253,20 +257,29 @@ inline void writeAtomic(const char* dir, const char* tmpPath, const char* finalP
     off += n;
   }
   ok = f.close() && ok;
-  if (ok) bobo::storage::replaceFile(tmpPath, finalPath);
-  else bobo::storage::remove(tmpPath);
+  if (ok && bobo::storage::replaceFile(tmpPath, finalPath)) return true;
+  bobo::storage::remove(tmpPath);
+  return false;
 }
 
-inline void appendOutboxOp(const char* line) {
+extern "C" __attribute__((weak)) int elink_box_is_busy(void);
+inline bool appendOutboxOp(const char* line) {
+  if (elink_box_is_busy && elink_box_is_busy()) return false;
   bobo::storage::ensureDirectoryExists("/elink");
   std::string text;
   if (bobo::storage::exists("/elink/ops_outbox.jsonl")) {
-    bobo::storage::readFileToString("ELINK", "/elink/ops_outbox.jsonl", 60 * 1024, text);
+    bobo::storage::File f;
+    if (!bobo::storage::openFileForRead("ELINK", "/elink/ops_outbox.jsonl", f)) return false;
+    const auto bytes = f.fileSize64();
+    f.close();
+    if (bytes > 65536 || !bobo::storage::readFileToString("ELINK", "/elink/ops_outbox.jsonl", 65536, text)
+        || bytes != text.size()) return false;
   }
   if (!text.empty() && text.back() != '\n') text.push_back('\n');
   text += line;
   text.push_back('\n');
-  writeAtomic("/elink", "/elink/ops_outbox.jsonl.tmp", "/elink/ops_outbox.jsonl", text);
+  if (text.size() > 65536) return false;
+  return writeAtomic("/elink", "/elink/ops_outbox.jsonl.tmp", "/elink/ops_outbox.jsonl", text);
 }
 
 inline void loadDeckCfg(DeckState& dk) {
@@ -276,9 +289,9 @@ inline void loadDeckCfg(DeckState& dk) {
     dk.todayNewDone = 0;
     dk.extraNewToday = 0;
   }
-  if (!bobo::storage::exists(DeckState::kCfgPath)) return;
+  if (!bobo::storage::exists(dk.cfg())) return;
   std::string text;
-  if (!bobo::storage::readFileToString("ELINK", DeckState::kCfgPath, 2048, text)) return;
+  if (!bobo::storage::readFileToString("ELINK", dk.cfg(), 2048, text)) return;
   uint32_t savedDay = 0;
   int savedNew = 0, savedLimit = 20, savedExtra = 0;
   size_t pos = 0;
@@ -304,14 +317,14 @@ inline void saveDeckCfg(const DeckState& dk) {
   char buf[160];
   snprintf(buf, sizeof(buf), "daily_new=%d\ntoday_day=%lu\ntoday_new_done=%d\nextra_new=%d\n",
            dk.dailyNewLimit, static_cast<unsigned long>(dk.todayDay), dk.todayNewDone, dk.extraNewToday);
-  writeAtomic("/elink/decks", "/elink/decks/ielts_3661.cfg.tmp", DeckState::kCfgPath, buf);
+  writeAtomic("/elink/decks", (std::string(dk.cfg()) + ".tmp").c_str(), dk.cfg(), buf);
 }
 
 inline void loadDeckFsrs(DeckState& dk) {
   dk.studied.clear();
-  if (!bobo::storage::exists(DeckState::kFsrsPath)) return;
+  if (!bobo::storage::exists(dk.fsrsPath())) return;
   std::string text;
-  if (!bobo::storage::readFileToString("ELINK", DeckState::kFsrsPath, 256 * 1024, text)) return;
+  if (!bobo::storage::readFileToString("ELINK", dk.fsrsPath(), 256 * 1024, text)) return;
   size_t pos = 0;
   while (pos < text.size()) {
     size_t nl = text.find('\n', pos);
@@ -353,12 +366,33 @@ inline void saveDeckFsrs(const DeckState& dk) {
              static_cast<unsigned long>(s.card.dueMin), static_cast<unsigned long>(s.card.lastMin));
     out += line;
   }
-  writeAtomic("/elink/decks", "/elink/decks/ielts_3661.fsrs.tmp", DeckState::kFsrsPath, out);
+  writeAtomic("/elink/decks", (std::string(dk.fsrsPath()) + ".tmp").c_str(), dk.fsrsPath(), out);
 }
 
 inline bool loadDeckIndex(DeckState& dk) {
   if (dk.indexLoaded && !dk.offsets.empty()) return true;
   dk.offsets.clear();
+  if (dk.clips) {
+    bobo::storage::File in;
+    if (!bobo::storage::openFileForRead("ELINK", dk.tsv(), in)) return false;
+    char chunk[1024];
+    uint32_t pos = 0, start = 0;
+    while (pos < in.fileSize64()) {
+      const int n = in.read(chunk, sizeof(chunk));
+      if (n <= 0) { dk.offsets.clear(); return false; }
+      for (int i = 0; i < n; ++i, ++pos) {
+        if (chunk[i] == '\n') {
+          dk.offsets.push_back(start);
+          start = pos + 1;
+        }
+      }
+    }
+    in.close();
+    dk.indexLoaded = true;
+    loadDeckCfg(dk);
+    loadDeckFsrs(dk);
+    return true;
+  }
   if (!bobo::storage::exists(DeckState::kIdxPath)) return false;
   bobo::storage::File f;
   if (!bobo::storage::openFileForRead("ELINK", DeckState::kIdxPath, f)) return false;
@@ -383,7 +417,7 @@ inline bool loadCardByIdx(const DeckState& dk, int idx, WordCard& out) {
   out = WordCard{};
   if (idx < 0 || idx >= dk.totalWords()) return false;
   bobo::storage::File f;
-  if (!bobo::storage::openFileForRead("ELINK", DeckState::kTsvPath, f)) return false;
+  if (!bobo::storage::openFileForRead("ELINK", dk.tsv(), f)) return false;
   if (!f.seek(dk.offsets[idx])) { f.close(); return false; }
   char buf[3072];
   const int n = f.read(buf, sizeof(buf) - 1);
@@ -408,7 +442,7 @@ inline bool loadCardByIdx(const DeckState& dk, int idx, WordCard& out) {
     start = tab + 1;
   }
   out.idx = idx;
-  out.id = atoi(cols[0].c_str());
+  out.id = dk.clips ? 0 : atoi(cols[0].c_str());
   out.word = std::move(cols[1]);
   out.phonetic = std::move(cols[2]);
   out.pos = std::move(cols[3]);

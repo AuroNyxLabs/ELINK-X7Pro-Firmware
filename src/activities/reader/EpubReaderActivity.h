@@ -165,6 +165,11 @@ class EpubReaderActivity final : public ReaderActivity {
   static constexpr uint8_t MAX_PAGE_LOAD_RETRIES = 3;
   bool skipNextButtonCheck = false;
   bool automaticPageTurnActive = false;
+  struct WordHit {
+    int16_t x, y, w, h;
+    std::string word;
+  };
+  std::vector<WordHit> wordHits_;
   bool showBookmarkMessage = false;
   bool currentPageBookmarked = false;
   int idlePrewarmSpine = -1;
