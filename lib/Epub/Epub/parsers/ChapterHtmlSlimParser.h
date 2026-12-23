@@ -193,6 +193,9 @@ class ChapterHtmlSlimParser {
   // ParsedText::hadDroppedWords() this turns layout OOM into ParseStatus::Error
   // so the section build fails readably instead of emitting pages with holes.
   bool layoutOom = false;
+  // Latched when Expat reports an XML syntax error (tag mismatch, bare '&', etc.),
+  // distinct from OOM / IO errors so Section can auto-repair the HTML and retry once.
+  bool xmlError_ = false;
 
   // Resumable parse state. The one-shot parseAndBuildPages() drives these
   // internally; the incremental section builder drives them across render ticks
@@ -318,7 +321,8 @@ class ChapterHtmlSlimParser {
   enum class ParseStatus { More, Done, Error };
   bool beginParse();
   ParseStatus parseStep();
-  bool finishParse();  // flush the trailing page and tear down; returns true
+  bool finishParse();
+  bool hadXmlError() const { return xmlError_; }  // flush the trailing page and tear down; returns true
   void abortParse();   // tear down without flushing (error / abandon)
 
   void addLineToPage(std::unique_ptr<TextBlock> line, uint32_t visibleOffset);

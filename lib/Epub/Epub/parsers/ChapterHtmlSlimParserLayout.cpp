@@ -15,8 +15,9 @@
 #include "Epub/ReaderRenderSpec.h"
 #include <bobo/time.h>
 namespace {
-// Minimum file size (in bytes) to show indexing popup - smaller chapters don't benefit from it
-constexpr size_t MIN_SIZE_FOR_POPUP = 10 * 1024;  // 10KB
+// Minimum file size (in bytes) to show indexing popup - aligned with EpubReaderActivity's
+// BUILD_POPUP_BYTE_THRESHOLD so normal chapters (<96 KB) never flash "索引中" on entry.
+constexpr size_t MIN_SIZE_FOR_POPUP = 96 * 1024;  // 96KB
 constexpr size_t PARSE_BUFFER_SIZE = 1024;
 }  // namespace
 
@@ -103,6 +104,7 @@ ChapterHtmlSlimParser::~ChapterHtmlSlimParser() { abortParse(); }
 
 bool ChapterHtmlSlimParser::beginParse() {
   htmlEnded_ = false;
+  xmlError_ = false;
   // Looked up for every id (binary search): a single-file book can have thousands of entries.
   std::sort(tocAnchors.begin(), tocAnchors.end());
   std::sort(keptAnchors_.begin(), keptAnchors_.end());
@@ -214,6 +216,7 @@ ChapterHtmlSlimParser::ParseStatus ChapterHtmlSlimParser::parseStep() {
       }
       LOG_ERR("EHP", "Parse error at line %lu:\n%s", XML_GetCurrentLineNumber(xmlParser_),
               XML_ErrorString(XML_GetErrorCode(xmlParser_)));
+      xmlError_ = true;
       return ParseStatus::Error;
     }
     if (status == XML_STATUS_SUSPENDED) {

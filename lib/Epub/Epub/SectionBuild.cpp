@@ -14,6 +14,8 @@
 #include "Section.h"
 #include "SectionFileFormat.h"
 #include "parsers/ChapterHtmlSlimParser.h"
+#include "parsers/XmlCompat.h"
+#include <WeReadPrivateCache.h>
 #include <bobo/sys.h>
 using namespace sectionFileFormat;
 
@@ -34,6 +36,11 @@ bool Section::createSectionFile(const ReaderRenderSpec& spec, const std::functio
 }
 
 bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void()>& popupFn) {
+  return startBuildInternal(spec, popupFn, false, {});
+}
+
+bool Section::startBuildInternal(const ReaderRenderSpec& spec, const std::function<void()>& popupFn,
+                                 const bool alreadyRepaired, const std::string& overrideParsePath) {
   if (build_) {
     LOG_ERR("SCT", "startBuild called while a build is already active");
     return false;
@@ -78,7 +85,7 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
   // inflation entirely. It's promoted by an atomic rename as soon as the inflate succeeds (below), so
   // even a window-only giant spine -- whose .bin never finalizes -- still caches its HTML, letting a
   // reopen skip the multi-second inflate. If htmlPath exists it is known-complete.
-  const bool reusedHtml = !directSource.empty() || bobo::storage::exists(htmlPath.c_str());
+  const bool reusedHtml = !overrideParsePath.empty() || !directSource.empty() || bobo::storage::exists(htmlPath.c_str());
   bool htmlCached = reusedHtml;
   if (reusedHtml) {
     LOG_DBG("SCT", "Reusing cached HTML %s", htmlPath.c_str());
@@ -159,9 +166,14 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
   // htmlCached == "htmlPath is the live cache" (reused, or just promoted). finalizeBuild/abandonBuild
   // then leave the cached HTML alone; only an un-promoted temp (rename failed) is theirs to clean up.
   ctx->reusedHtml = htmlCached;
+  ctx->repairedHtml = alreadyRepaired;
+  ctx->spec = spec;
   ctx->htmlPath = htmlPath;
   ctx->tmpHtmlPath = tmpHtmlPath;
-  ctx->parsePath = !directSource.empty() ? directSource : htmlCached ? htmlPath : tmpHtmlPath;
+  ctx->parsePath = !overrideParsePath.empty() ? overrideParsePath
+                   : !directSource.empty()    ? directSource
+                   : htmlCached               ? htmlPath
+                                              : tmpHtmlPath;
 
   // Derive the content base directory and image cache path prefix for the parser
   const size_t lastSlash = localPath.find_last_of('/');
@@ -173,11 +185,15 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
     if (ctx->cssParser) {
       const CssParser::CacheLoadResult cacheResult = ctx->cssParser->loadFromCache();
       if (cacheResult == CssParser::CacheLoadResult::LowMemory) {
-        LOG_ERR("SCT", "Insufficient heap to hydrate CSS; section build deferred");
-        ctx->cssParser->clear();
-        return failStart();
-      }
-      if (cacheResult == CssParser::CacheLoadResult::Invalid) {
+        if (auto* fontCache = renderer.getFontCacheManager()) {
+          fontCache->releaseSdFontCaches();
+        }
+        if (ctx->cssParser->loadFromCache() == CssParser::CacheLoadResult::LowMemory) {
+          LOG_INF("SCT", "Low heap hydrating CSS for spine %d; continuing without stylesheet", spineIndex);
+          ctx->cssParser->clear();
+          ctx->cssParser = nullptr;
+        }
+      } else if (cacheResult == CssParser::CacheLoadResult::Invalid) {
         // Laid out without the book's rules, under the normal header. Every
         // path that later writes the CSS cache (Epub::load) drops the section
         // caches with it, so the chapter is rebuilt then. Stamping this header
@@ -245,6 +261,120 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
   return true;
 }
 
+bool Section::repairAndRestartBuild() {
+  if (!build_) return false;
+  const ReaderRenderSpec spec = build_->spec;
+  const std::string srcPath = build_->parsePath;
+  const std::string htmlPath = build_->htmlPath;
+  const std::string tmpHtmlPath = build_->tmpHtmlPath;
+  const bool reusedHtml = build_->reusedHtml;
+  const std::string htmlDir = epub->getCachePath() + "/html";
+  const std::string fixPath = htmlDir + "/.fix_" + std::to_string(spineIndex) + ".html";
+  const bool isDirectSource = !epub->nativeSourcePath(epub->getSpineItem(spineIndex).href).empty();
+
+  LOG_INF("SCT", "XML parse error in spine %d; auto-repairing HTML and retrying", spineIndex);
+
+  if (build_->parser) build_->parser->abortParse();
+  if (build_->cssParser) build_->cssParser->clear();
+  if (file) {
+    file.close();
+    bobo::storage::remove(binTmpPath().c_str());
+  }
+  build_.reset();
+  buildComplete_ = false;
+  builtPageCount_ = 0;
+  pageCount = partial_ ? partialPageCount_ : 0;
+
+  bobo::storage::mkdir(htmlDir.c_str());
+  if (bobo::storage::exists(fixPath.c_str())) bobo::storage::remove(fixPath.c_str());
+
+  WeReadPrivateCache::Reader reader;
+  if (!reader.open(srcPath)) {
+    LOG_ERR("SCT", "HTML repair: cannot open %s", srcPath.c_str());
+    return false;
+  }
+  bobo::storage::File out;
+  if (!bobo::storage::openFileForWrite("SCT", fixPath, out)) {
+    reader.close();
+    return false;
+  }
+
+  char inBuf[1024];
+  std::string outBuf;
+  outBuf.reserve(1024);
+  bool writeOk = true;
+  size_t totalWritten = 0;
+  auto flushOut = [&]() {
+    if (!outBuf.empty() && writeOk) {
+      if (out.write(reinterpret_cast<const uint8_t*>(outBuf.data()), outBuf.size()) != outBuf.size()) {
+        writeOk = false;
+      } else {
+        totalWritten += outBuf.size();
+      }
+      outBuf.clear();
+    }
+  };
+  auto emit = [&](const char* p, size_t n) {
+    if (!writeOk || n == 0) return;
+    if (outBuf.size() + n >= 1024) flushOut();
+    if (n >= 1024) {
+      if (out.write(reinterpret_cast<const uint8_t*>(p), n) != n) {
+        writeOk = false;
+      } else {
+        totalWritten += n;
+      }
+    } else {
+      outBuf.append(p, n);
+    }
+  };
+
+  xmlcompat::HtmlRepairer repairer;
+  while (writeOk && reader.available() > 0) {
+    const int got = reader.read(inBuf, sizeof(inBuf));
+    if (got <= 0) break;
+    repairer.feed(inBuf, static_cast<size_t>(got), emit);
+  }
+  if (writeOk) {
+    repairer.finish(emit);
+    flushOut();
+  }
+  reader.close();
+  out.close();
+
+  if (!writeOk || totalWritten == 0) {
+    bobo::storage::remove(fixPath.c_str());
+    LOG_ERR("SCT", "HTML repair write failed for spine %d", spineIndex);
+    return false;
+  }
+
+  std::string overridePath;
+  if (!isDirectSource) {
+    if (!reusedHtml && bobo::storage::exists(tmpHtmlPath.c_str())) {
+      bobo::storage::remove(tmpHtmlPath.c_str());
+    }
+    if (bobo::storage::exists(htmlPath.c_str())) {
+      bobo::storage::remove(htmlPath.c_str());
+    }
+    if (!bobo::storage::rename(fixPath.c_str(), htmlPath.c_str())) {
+      // Rename failed: parse directly from fixPath.
+      overridePath = fixPath;
+    }
+  } else {
+    overridePath = fixPath;
+  }
+
+  const bool restarted = startBuildInternal(spec, nullptr, true, overridePath);
+  if (!restarted && !overridePath.empty()) {
+    bobo::storage::remove(overridePath.c_str());
+  }
+  if (restarted && !overridePath.empty() && build_) {
+    // Ensure fixPath is cleaned up on abandon/suspend/finalize if rename didn't move it to htmlPath.
+    build_->reusedHtml = false;
+    build_->tmpHtmlPath = overridePath;
+  }
+  return restarted;
+}
+
 bool Section::buildSomeMore(const int maxPages, const uint32_t budgetMs, const std::function<bool()>& yieldNow) {
   if (!build_ || !build_->parser) {
     LOG_ERR("SCT", "buildSomeMore with no active build");
@@ -253,7 +383,7 @@ bool Section::buildSomeMore(const int maxPages, const uint32_t budgetMs, const s
   // Pace on pages laid out by THIS build, not pageCount: during a rebuild over a partial,
   // pageCount stays pinned at the partial's watermark until the build passes it, which
   // would otherwise turn one "small" chunk into a blocking rebuild of the whole watermark.
-  const int startCount = builtPageCount_;
+  int startCount = builtPageCount_;
   const unsigned long startedAt = bobo::time::millis();
   // A budgeted step also stops inside a parse buffer, right after the block or image that used the
   // time up or while a key is down; the parser keeps its place for the next step.
@@ -263,14 +393,22 @@ bool Section::buildSomeMore(const int maxPages, const uint32_t budgetMs, const s
       if (section.build_ && section.build_->parser) section.build_->parser->setYieldCheck(nullptr);
     }
   } yieldScope{*this};
-  if (budgetMs > 0) {
-    build_->parser->setYieldCheck([&startedAt, budgetMs, &yieldNow]() {
-      return bobo::time::millis() - startedAt >= budgetMs || (yieldNow && yieldNow());
-    });
-  }
+  auto armYield = [&]() {
+    if (budgetMs > 0 && build_ && build_->parser) {
+      build_->parser->setYieldCheck([&startedAt, budgetMs, &yieldNow]() {
+        return bobo::time::millis() - startedAt >= budgetMs || (yieldNow && yieldNow());
+      });
+    }
+  };
+  armYield();
   for (;;) {
     const auto status = build_->parser->parseStep();
     if (status == ChapterHtmlSlimParser::ParseStatus::Error) {
+      if (build_->parser->hadXmlError() && !build_->repairedHtml && repairAndRestartBuild()) {
+        startCount = builtPageCount_;
+        armYield();
+        continue;
+      }
       LOG_ERR("SCT", "Parse error during incremental build");
       abandonBuild();
       return false;

@@ -277,8 +277,9 @@ class EpubReaderActivity final : public ReaderActivity {
   std::unique_ptr<Section> aheadSection_;
   int aheadSpine_ = -1;      // spine aheadSection_ builds
   ReaderRenderSpec aheadSpec_;  // what aheadSection_ lays out with (a take-over must match the page's)
-  int nextReadySpine_ = -1;  // the next spine item was found cached, or its build ran (done or failed)
-  int prevReadySpine_ = -1;  // the same for the previous one
+  int aheadReadyThrough_ = -1;  // highest spine > currentSpineIndex already verified cached or attempted
+  int prevReadySpine_ = -1;     // the previous spine item was found cached, or its build ran (done or failed)
+  bool aheadHeapPaused_ = false;
   unsigned long aheadStartedAt_ = 0;
   unsigned long aheadMaxStepMs_ = 0;
   static constexpr unsigned long IDLE_BUILD_AFTER_MS = 800;
@@ -286,11 +287,19 @@ class EpubReaderActivity final : public ReaderActivity {
   // pressed key, a touch or a console command ends it at the next check. A parse step
   // that lays out a long paragraph with glyphs not seen yet still takes a few hundred ms.
   static constexpr uint32_t IDLE_BUILD_STEP_MS = 60;
+  static constexpr int IDLE_BUILD_PAGES_PER_STEP = 4;
+  // Pre-build up to 3 chapters ahead (+1 always; +2/+3 when <= 64 KB) plus -1 so consecutive
+  // chapter turns are instant while total background work stays bounded to 1 chapter per chapter read.
+  static constexpr int IDLE_BUILD_AHEAD_CHAPTERS = 3;
+  static constexpr size_t IDLE_BUILD_EXTRA_AHEAD_MAX_BYTES = 64 * 1024;
+  static constexpr size_t FAST_FINISH_CHAPTER_MAX_BYTES = 64 * 1024;
   // Free internal heap a new next-item build needs to start (it brings its own parser).
   static constexpr size_t IDLE_BUILD_MIN_FREE_HEAP = 64 * 1024;
   static constexpr size_t IDLE_BUILD_MIN_MAX_ALLOC = 24 * 1024;
   // A waiting next-item build gives its parser and page buffers back below this.
   static constexpr size_t IDLE_BUILD_RELEASE_HEAP = 48 * 1024;
+  int nextAheadTarget() const;
+  bool aheadBuildPending() const;
   void buildAheadWhenIdle();
   void queueProgress(int spineIndex, int currentPage, int pageCount);
   void flushProgress(bool force);

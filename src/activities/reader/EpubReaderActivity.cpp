@@ -348,7 +348,9 @@ void EpubReaderActivity::resetSection() {
     aheadSection_.reset();
     aheadSpine_ = -1;
   }
-  nextReadySpine_ = prevReadySpine_ = -1;
+  aheadReadyThrough_ = -1;
+  prevReadySpine_ = -1;
+  aheadHeapPaused_ = false;
   chapterToc_.clear();
 }
 

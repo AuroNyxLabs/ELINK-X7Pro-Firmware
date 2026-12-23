@@ -22,6 +22,7 @@
 #include <cstring>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <TxtEncoding.h>
 
@@ -259,5 +260,486 @@ inline int XMLCALL unknownEncoding(void*, const XML_Char* name, XML_Encoding* in
 // Everything above on a fresh parser: the encoding handler here; the entity default handler with the
 // parser's own character-data callback (expandHtmlEntities<...>).
 inline void setUnknownEncodings(XML_Parser parser) { XML_SetUnknownEncodingHandler(parser, unknownEncoding, nullptr); }
+
+// Streaming HTML-to-XHTML repair fallback, invoked only when strict Expat rejects a malformed
+// chapter (e.g. unclosed inline <span ...> across </p>, stray closing tags, unclosed HTML void
+// tags like <br>/<img>/<hr>, duplicate or unquoted attributes, bare '&' or '<', or illegal XML
+// control bytes). Uses ~2 KB RAM total (fixed state + bounded open-tag stack).
+class HtmlRepairer {
+ public:
+  template <typename EmitFn>
+  void feed(const char* data, size_t len, EmitFn&& emit) {
+    for (size_t i = 0; i < len; ++i) {
+      const unsigned char uc = static_cast<unsigned char>(data[i]);
+      // Strip XML 1.0 illegal control characters (keep TAB, LF, CR).
+      if (uc < 0x20 && uc != '\t' && uc != '\n' && uc != '\r') continue;
+      step(static_cast<char>(uc), emit);
+    }
+  }
+
+  template <typename EmitFn>
+  void finish(EmitFn&& emit) {
+    if (state_ == State::Text) {
+      flushPendingAmp(emit);
+    } else if (state_ == State::TagOpen) {
+      emitStr("&lt;", emit);
+    } else if (state_ == State::InTag) {
+      // Truncated tag at EOF: drop incomplete markup rather than emitting invalid XML.
+      buf_.clear();
+    } else if (state_ == State::InComment) {
+      emitStr("-->", emit);
+    } else if (state_ == State::InCdata) {
+      emitStr("]]>", emit);
+    }
+    state_ = State::Text;
+    rawTag_.clear();
+    // Close every still-open tag in reverse order so the output is strictly well-formed XML.
+    while (!stack_.empty()) {
+      emitStr("</", emit);
+      emitStr(stack_.back(), emit);
+      emitChar('>', emit);
+      stack_.pop_back();
+    }
+  }
+
+ private:
+  static constexpr size_t kMaxStackDepth = 64;
+  static constexpr size_t kMaxTagBuf = 4096;
+
+  enum class State : uint8_t { Text, TagOpen, InTag, InComment, InCdata, InPi, InDoctype };
+
+  State state_ = State::Text;
+  std::string buf_;
+  std::string ampBuf_;
+  std::string rawTag_;  // non-empty inside <script> / <style> (escape '<' and '&' until </rawTag>)
+  std::vector<std::string> stack_;
+  char tagQuote_ = 0;
+  int doctypeBracket_ = 0;
+  bool seenRoot_ = false;
+  bool rootClosed_ = false;
+
+  template <typename EmitFn>
+  static void emitChar(char c, EmitFn&& emit) {
+    emit(&c, 1);
+  }
+  template <typename EmitFn>
+  static void emitStr(std::string_view s, EmitFn&& emit) {
+    if (!s.empty()) emit(s.data(), s.size());
+  }
+
+  static bool isVoidTag(std::string_view name) {
+    static constexpr const char* kVoid[] = {"area", "base",  "br",   "col",   "embed",  "hr",    "img",
+                                            "input", "link", "meta", "param", "source", "track", "wbr"};
+    for (const char* v : kVoid) {
+      if (detail::equalsIgnoreCase(std::string(name).c_str(), v)) return true;
+    }
+    return false;
+  }
+
+  static bool isInlineTag(std::string_view name) {
+    static constexpr const char* kInline[] = {"span", "a",    "b",     "i",     "em",   "strong", "u",   "s",
+                                              "del",  "ins",  "small", "big",   "sub",  "sup",    "code",
+                                              "font", "mark", "ruby",  "rt",    "rp",   "abbr",   "cite"};
+    for (const char* v : kInline) {
+      if (detail::equalsIgnoreCase(std::string(name).c_str(), v)) return true;
+    }
+    return false;
+  }
+
+  static bool isRawTextTag(std::string_view name) {
+    return detail::equalsIgnoreCase(std::string(name).c_str(), "style") ||
+           detail::equalsIgnoreCase(std::string(name).c_str(), "script");
+  }
+
+  static bool validEntityBody(std::string_view body) {
+    if (body.empty() || body.size() > 16) return false;
+    if (body[0] == '#') {
+      if (body.size() < 2) return false;
+      if (body[1] == 'x' || body[1] == 'X') {
+        if (body.size() < 3) return false;
+        for (size_t i = 2; i < body.size(); ++i) {
+          if (!std::isxdigit(static_cast<unsigned char>(body[i]))) return false;
+        }
+        return true;
+      }
+      for (size_t i = 1; i < body.size(); ++i) {
+        if (!std::isdigit(static_cast<unsigned char>(body[i]))) return false;
+      }
+      return true;
+    }
+    if (!std::isalpha(static_cast<unsigned char>(body[0]))) return false;
+    for (size_t i = 1; i < body.size(); ++i) {
+      if (!std::isalnum(static_cast<unsigned char>(body[i]))) return false;
+    }
+    return true;
+  }
+
+  template <typename EmitFn>
+  void flushPendingAmp(EmitFn&& emit) {
+    if (ampBuf_.empty()) return;
+    emitStr("&amp;", emit);
+    if (ampBuf_.size() > 1) emitStr(std::string_view(ampBuf_).substr(1), emit);
+    ampBuf_.clear();
+  }
+
+  template <typename EmitFn>
+  void emitEscapedTextChar(char c, EmitFn&& emit) {
+    if (!ampBuf_.empty()) {
+      if (c == ';') {
+        const std::string_view body(ampBuf_.data() + 1, ampBuf_.size() - 1);
+        if (validEntityBody(body)) {
+          emitStr(ampBuf_, emit);
+          emitChar(';', emit);
+          ampBuf_.clear();
+          return;
+        }
+        flushPendingAmp(emit);
+        emitChar(';', emit);
+        return;
+      }
+      if (ampBuf_.size() < 20 && (std::isalnum(static_cast<unsigned char>(c)) || c == '#')) {
+        ampBuf_.push_back(c);
+        return;
+      }
+      flushPendingAmp(emit);
+      // fall through to process `c` normally
+    }
+    if (c == '&') {
+      ampBuf_.assign(1, '&');
+    } else if (c == '<') {
+      emitStr("&lt;", emit);
+    } else {
+      emitChar(c, emit);
+    }
+  }
+
+  template <typename EmitFn>
+  void closeTagByName(std::string_view rawName, EmitFn&& emit) {
+    if (rawName.empty() || stack_.empty()) return;
+    // Find the deepest matching open tag (case-insensitive).
+    size_t match = stack_.size();
+    for (size_t i = stack_.size(); i > 0; --i) {
+      if (stack_[i - 1].size() == rawName.size() &&
+          detail::startsWith(stack_[i - 1], 0, rawName, true)) {
+        match = i - 1;
+        break;
+      }
+    }
+    // Stray closing tag with no matching opener: drop it.
+    if (match == stack_.size()) return;
+    // Never prematurely close the root element while non-root content remains unless explicitly matched.
+    while (stack_.size() > match) {
+      emitStr("</", emit);
+      emitStr(stack_.back(), emit);
+      emitChar('>', emit);
+      stack_.pop_back();
+    }
+    if (stack_.empty() && seenRoot_ && detail::equalsIgnoreCase(std::string(rawName).c_str(), "html")) {
+      rootClosed_ = true;
+    }
+  }
+
+  template <typename EmitFn>
+  void processEndTag(std::string_view inner, EmitFn&& emit) {
+    // inner starts right after "</"
+    size_t i = 0;
+    while (i < inner.size() && detail::isSpace(inner[i])) ++i;
+    const size_t start = i;
+    while (i < inner.size() && detail::isNameChar(inner[i])) ++i;
+    const std::string_view name = inner.substr(start, i - start);
+    if (name.empty()) return;
+    if (!rawTag_.empty()) {
+      if (name.size() == rawTag_.size() && detail::startsWith(rawTag_, 0, name, true)) {
+        rawTag_.clear();
+        closeTagByName(name, emit);
+      } else {
+        emitStr("&lt;/", emit);
+        emitStr(inner, emit);
+        emitStr("&gt;", emit);
+      }
+      return;
+    }
+    if (isVoidTag(name)) return;  // Ignore stray </br>, </img>, etc.
+    closeTagByName(name, emit);
+  }
+
+  template <typename EmitFn>
+  void processStartTag(std::string_view inner, EmitFn&& emit) {
+    if (rootClosed_) return;  // Ignore trailing markup after root closed.
+    size_t i = 0;
+    while (i < inner.size() && detail::isSpace(inner[i])) ++i;
+    const size_t nameStart = i;
+    while (i < inner.size() && detail::isNameChar(inner[i])) ++i;
+    if (i == nameStart) return;
+    const std::string_view name = inner.substr(nameStart, i - nameStart);
+
+    // Trim trailing whitespace and detect self-closing '/>'.
+    size_t end = inner.size();
+    while (end > i && detail::isSpace(inner[end - 1])) --end;
+    bool selfClose = false;
+    if (end > i && inner[end - 1] == '/') {
+      selfClose = true;
+      --end;
+    }
+    const bool voidElem = isVoidTag(name);
+    if (voidElem) selfClose = true;
+
+    // Implicit HTML <p> auto-close: if a <p> opens while another <p> is open with only inline tags above it.
+    if (detail::equalsIgnoreCase(std::string(name).c_str(), "p")) {
+      size_t pIdx = stack_.size();
+      for (size_t k = stack_.size(); k > 0; --k) {
+        if (detail::equalsIgnoreCase(stack_[k - 1].c_str(), "p")) {
+          pIdx = k - 1;
+          break;
+        }
+        if (!isInlineTag(stack_[k - 1])) break;
+      }
+      if (pIdx < stack_.size()) {
+        while (stack_.size() > pIdx) {
+          emitStr("</", emit);
+          emitStr(stack_.back(), emit);
+          emitChar('>', emit);
+          stack_.pop_back();
+        }
+      }
+    }
+
+    // Parse & sanitize attributes: quote values, escape &/<, drop duplicate attribute names.
+    std::string attrsOut;
+    std::vector<std::string> seenAttrs;
+    size_t p = i;
+    while (p < end) {
+      while (p < end && (detail::isSpace(inner[p]) || inner[p] == '/')) ++p;
+      if (p >= end) break;
+      const size_t aStart = p;
+      if (!detail::isNameStart(inner[p])) {
+        ++p;
+        continue;
+      }
+      while (p < end && detail::isNameChar(inner[p])) ++p;
+      const std::string_view attrName = inner.substr(aStart, p - aStart);
+      while (p < end && detail::isSpace(inner[p])) ++p;
+
+      std::string attrVal;
+      if (p < end && inner[p] == '=') {
+        ++p;
+        while (p < end && detail::isSpace(inner[p])) ++p;
+        if (p < end && (inner[p] == '"' || inner[p] == '\'')) {
+          const char q = inner[p++];
+          const size_t vStart = p;
+          while (p < end && inner[p] != q) ++p;
+          attrVal.assign(inner.data() + vStart, p - vStart);
+          if (p < end && inner[p] == q) ++p;
+        } else {
+          const size_t vStart = p;
+          while (p < end && !detail::isSpace(inner[p])) ++p;
+          attrVal.assign(inner.data() + vStart, p - vStart);
+        }
+      } else {
+        attrVal.assign(attrName.data(), attrName.size());  // HTML boolean attribute
+      }
+
+      // Deduplicate attribute names (Expat rejects duplicates).
+      bool dup = false;
+      for (const auto& existing : seenAttrs) {
+        if (existing.size() == attrName.size() && detail::startsWith(existing, 0, attrName, false)) {
+          dup = true;
+          break;
+        }
+      }
+      if (dup) continue;
+      if (seenAttrs.size() < 24) seenAttrs.emplace_back(attrName);
+
+      attrsOut.push_back(' ');
+      attrsOut.append(attrName);
+      attrsOut.append("=\"");
+      for (size_t k = 0; k < attrVal.size(); ++k) {
+        const char c = attrVal[k];
+        if (c == '"') {
+          attrsOut.append("&quot;");
+        } else if (c == '<') {
+          attrsOut.append("&lt;");
+        } else if (c == '&') {
+          // Keep valid entity references, escape bare '&'.
+          const size_t semi = attrVal.find(';', k + 1);
+          if (semi != std::string::npos && semi - k - 1 <= 16 &&
+              validEntityBody(std::string_view(attrVal).substr(k + 1, semi - k - 1))) {
+            attrsOut.push_back('&');
+          } else {
+            attrsOut.append("&amp;");
+          }
+        } else {
+          attrsOut.push_back(c);
+        }
+      }
+      attrsOut.push_back('"');
+    }
+
+    emitChar('<', emit);
+    emitStr(name, emit);
+    emitStr(attrsOut, emit);
+    if (selfClose || stack_.size() >= kMaxStackDepth) {
+      emitStr("/>", emit);
+    } else {
+      emitChar('>', emit);
+      if (!seenRoot_) seenRoot_ = true;
+      stack_.emplace_back(name);
+      if (isRawTextTag(name)) rawTag_.assign(name);
+    }
+  }
+
+  template <typename EmitFn>
+  void step(char c, EmitFn&& emit) {
+    switch (state_) {
+      case State::Text:
+        if (c == '<') {
+          flushPendingAmp(emit);
+          state_ = State::TagOpen;
+          buf_.clear();
+        } else {
+          if (!rootClosed_) emitEscapedTextChar(c, emit);
+        }
+        return;
+
+      case State::TagOpen:
+        if (!rawTag_.empty()) {
+          // Inside <style> or <script>, only "</..." can close it; everything else is text.
+          if (c == '/') {
+            buf_.assign(1, '/');
+            state_ = State::InTag;
+            tagQuote_ = 0;
+          } else {
+            emitStr("&lt;", emit);
+            state_ = State::Text;
+            step(c, emit);
+          }
+          return;
+        }
+        if (c == '!' || c == '?' || c == '/' || detail::isNameStart(c)) {
+          buf_.assign(1, c);
+          tagQuote_ = 0;
+          doctypeBracket_ = 0;
+          if (c == '?') {
+            state_ = State::InPi;
+          } else {
+            state_ = State::InTag;
+          }
+        } else {
+          // Bare '<' in text (e.g. "a < b" or "<3").
+          if (!rootClosed_) emitStr("&lt;", emit);
+          state_ = State::Text;
+          step(c, emit);
+        }
+        return;
+
+      case State::InPi:
+        if (buf_.size() < kMaxTagBuf) buf_.push_back(c);
+        if (c == '>' && buf_.size() >= 3 && buf_[buf_.size() - 2] == '?') {
+          if (!rootClosed_) {
+            emitChar('<', emit);
+            emitStr(buf_, emit);
+          }
+          buf_.clear();
+          state_ = State::Text;
+        }
+        return;
+
+      case State::InComment:
+        if (buf_.size() < kMaxTagBuf) buf_.push_back(c);
+        if (c == '>' && buf_.size() >= 3 && buf_[buf_.size() - 2] == '-' && buf_[buf_.size() - 3] == '-') {
+          // Drop comments cleanly (chapters do not render comments, and malformed "--" inside
+          // comments causes Expat XML_ERROR_SYNTAX).
+          buf_.clear();
+          state_ = State::Text;
+        }
+        return;
+
+      case State::InCdata:
+        if (buf_.size() < kMaxTagBuf) buf_.push_back(c);
+        if (c == '>' && buf_.size() >= 3 && buf_[buf_.size() - 2] == ']' && buf_[buf_.size() - 3] == ']') {
+          if (!rootClosed_) {
+            emitStr("<![CDATA[", emit);
+            emitStr(buf_, emit);
+          }
+          buf_.clear();
+          state_ = State::Text;
+        }
+        return;
+
+      case State::InDoctype:
+        if (buf_.size() < kMaxTagBuf) buf_.push_back(c);
+        if (tagQuote_) {
+          if (c == tagQuote_) tagQuote_ = 0;
+        } else if (c == '"' || c == '\'') {
+          tagQuote_ = c;
+        } else if (c == '[') {
+          ++doctypeBracket_;
+        } else if (c == ']') {
+          if (doctypeBracket_ > 0) --doctypeBracket_;
+        } else if (c == '>' && doctypeBracket_ == 0) {
+          if (!seenRoot_) {
+            emitChar('<', emit);
+            emitStr(buf_, emit);
+          }
+          buf_.clear();
+          state_ = State::Text;
+        }
+        return;
+
+      case State::InTag:
+        if (buf_.size() < kMaxTagBuf) buf_.push_back(c);
+        // Detect <!-- , <![CDATA[ , <!DOCTYPE early.
+        if (buf_.size() == 3 && buf_ == "!--") {
+          buf_.clear();
+          state_ = State::InComment;
+          return;
+        }
+        if (buf_.size() == 8 && buf_ == "![CDATA[") {
+          buf_.clear();
+          state_ = State::InCdata;
+          return;
+        }
+        if (buf_.size() == 8 && detail::startsWith(buf_, 0, "!DOCTYPE", true)) {
+          state_ = State::InDoctype;
+          tagQuote_ = 0;
+          doctypeBracket_ = 0;
+          return;
+        }
+        if (tagQuote_) {
+          if (c == tagQuote_) tagQuote_ = 0;
+          return;
+        }
+        if (c == '"' || c == '\'') {
+          tagQuote_ = c;
+          return;
+        }
+        if (c == '<') {
+          // Unclosed broken tag followed by another '<': escape the broken fragment and start fresh.
+          if (!rootClosed_) {
+            emitStr("&lt;", emit);
+            for (char ch : buf_) {
+              if (ch != '<') emitEscapedTextChar(ch, emit);
+            }
+            flushPendingAmp(emit);
+          }
+          buf_.clear();
+          state_ = State::TagOpen;
+          return;
+        }
+        if (c == '>') {
+          // Drop the trailing '>'.
+          if (!buf_.empty() && buf_.back() == '>') buf_.pop_back();
+          if (!buf_.empty() && buf_[0] == '/') {
+            processEndTag(std::string_view(buf_).substr(1), emit);
+          } else if (!buf_.empty() && buf_[0] != '!') {
+            processStartTag(buf_, emit);
+          }
+          buf_.clear();
+          state_ = State::Text;
+        }
+        return;
+    }
+  }
+};
 
 }  // namespace xmlcompat

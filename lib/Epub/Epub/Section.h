@@ -43,7 +43,9 @@ class Section {
     std::string imageBasePath;
     std::string htmlPath;
     std::string tmpHtmlPath;
+    ReaderRenderSpec spec{};
     bool reusedHtml = false;
+    bool repairedHtml = false;
     CssParser* cssParser = nullptr;
     // HTML byte progress, for estimating the section's total page count while it's still building.
     uint32_t bytesConsumed = 0;
@@ -67,6 +69,9 @@ class Section {
   uint32_t partialBytesConsumed_ = 0;
   uint32_t partialTotalBytes_ = 0;
   bool finalizeBuild();
+  bool startBuildInternal(const ReaderRenderSpec& spec, const std::function<void()>& popupFn, bool alreadyRepaired,
+                          const std::string& overrideParsePath);
+  bool repairAndRestartBuild();
   // Write the LUTs/anchor map (and, for a partial, the watermark trailer), patch the
   // header, stamp the version byte, and swap the tmp .bin over filePath.
   bool commitBuildFile(uint8_t version, uint32_t bytesConsumed, uint32_t totalBytes);
