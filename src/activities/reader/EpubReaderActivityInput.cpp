@@ -286,11 +286,13 @@ void EpubReaderActivity::loop() {
   }
 
   constexpr unsigned long kMinManualTurnGapMs = 200;
-#if BOBO_DISPLAY_INK4
-  // Single-pass 16-level ink4 renders at near-BW speed on SiFli: only drop to raw B/W during
-  // true rapid-fire page scrubbing (<350 ms), eliminating the 700 ms delayed AA catch-up text flash!
-  constexpr unsigned long kQuickTurnMs = 350;
-#else
+  // ELINK: the SiFli ink4 panel draws 16-level text in ONE pass and at about B/W speed, so a page
+  // never needs to give up its grays for speed.  Skipping them here (any threshold) meant the page
+  // was shown aliased first and the 700 ms AaCatchUp redraw then repainted the text the reader was
+  // already looking at - the "text flashes once" report.  On ink4 the fast-turn/slow-hint bypass is
+  // therefore off: every page keeps its grays and no catch-up is ever owed.  Other boards keep the
+  // original quick-turn behavior.
+#if !BOBO_DISPLAY_INK4
   constexpr unsigned long kQuickTurnMs = 1500;  // a turn this soon after the last skips the grays
 #endif
   const bool turnGuardActive = RenderLock::peek() || (bobo::time::millis() - lastPageTurnTime) < kMinManualTurnGapMs;
@@ -340,12 +342,19 @@ void EpubReaderActivity::loop() {
   }
 
   if (prevTriggered || nextTriggered) {
+#if !BOBO_DISPLAY_INK4
     if (turnGuardActive || bobo::time::millis() - lastPageTurnTime < kQuickTurnMs) fastTurnRequested_.store(true);
+#endif
     if (!readerperf::turnAt) readerperf::turnAt = bobo::time::millis();
-    if (turnBackpressure_.enqueue(prevTriggered ? -1 : 1, bobo::time::millis())) {
+    const bool burst = turnBackpressure_.enqueue(prevTriggered ? -1 : 1, bobo::time::millis());
+#if !BOBO_DISPLAY_INK4
+    if (burst) {
       slowTurnHintRequested_.store(true);
       LOG_DBG("ERS", "Page turn burst coalesced");
     }
+#else
+    (void)burst;
+#endif
     pendingManualTurnTouch = touch.prev || touch.next;
   }
   if (turnGuardActive) return;

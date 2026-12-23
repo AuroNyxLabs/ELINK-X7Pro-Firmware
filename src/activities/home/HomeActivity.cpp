@@ -970,8 +970,8 @@ void HomeActivity::loop() {
 
       if (mode == elink_metro::ScreenMode::Decks) {
         if (ty < 96) mode = elink_metro::ScreenMode::Home;
-        else if (tx >= 36 && tx < w - 36 && ((ty >= 160 && ty < 310) || (ty >= 350 && ty < 500))) {
-          const bool clips = ty >= 350;
+        else if (tx >= 36 && tx < w - 36 && ((ty >= 110 && ty < 260) || (ty >= 330 && ty < 480))) {
+          const bool clips = ty >= 330;
           if (deck.clips != clips) {
             deck = elink_metro::DeckState{};
             deck.clips = clips;
@@ -1409,9 +1409,13 @@ void HomeActivity::render(RenderLock&&) {
         renderer.clearScreen();
         renderer.drawText(UI_12_FONT_ID, 24, 30, "< 首页", true);
         renderer.drawCenteredText(UI_12_FONT_ID, 30, "选择单词本", true, EpdFontFamily::BOLD);
-        elink_metro::drawPillButton(renderer, 36, 160, w-72, 150, 16, UI_12_FONT_ID, "雅思 · 3661 词", true);
-        elink_metro::drawPillButton(renderer, 36, 350, w-72, 150, 16, UI_12_FONT_ID, "阅读划词", false);
-        renderer.drawCenteredText(UI_10_FONT_ID, 556, "阅读时长按英文单词，加入后同步制卡", true);
+        const std::string s1 = elink_metro::deckSummaryLine(false);
+        const std::string s2 = elink_metro::deckSummaryLine(true);
+        elink_metro::drawPillButton(renderer, 36, 110, w-72, 150, 16, UI_12_FONT_ID, "雅思 · 3661 词", true);
+        renderer.drawCenteredText(UI_10_FONT_ID, 268, s1.c_str(), true);
+        elink_metro::drawPillButton(renderer, 36, 330, w-72, 150, 16, UI_12_FONT_ID, "阅读划词", false);
+        renderer.drawCenteredText(UI_10_FONT_ID, 488, s2.c_str(), true);
+        renderer.drawCenteredText(UI_10_FONT_ID, 574, "阅读时长按英文单词，加入后同步制卡", true);
         break;
       }
       case elink_metro::ScreenMode::AnkiStudy:

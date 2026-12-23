@@ -144,8 +144,9 @@ bool ScreenshotUtil::saveFramebufferAsBmp(const char* filename, const uint8_t* f
   }
 
   const uint32_t rowSizePadded = (phyWidth + 31) / 32 * 4;
-  // Max row size for 528px height (X3) after rotation = 68 bytes; use fixed buffer to avoid VLA
-  constexpr size_t kMaxRowSize = 68;
+  // Widest panel after rotation: 684 px (X7 Pro) -> (684 + 31) / 32 * 4 = 88 bytes;
+  // 528 px (X3) needs 68.  68 was too small for the X7 Pro: every reader screenshot failed.
+  constexpr size_t kMaxRowSize = 96;
   if (rowSizePadded > kMaxRowSize) {
     LOG_ERR("SCR", "Row size %u exceeds buffer capacity", rowSizePadded);
     // Explicitly close() file before calling Storage.remove()

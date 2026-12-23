@@ -152,6 +152,20 @@ inline void drawClipped(GfxRenderer& r, int fontId, int x, int y, int maxW, cons
   r.drawText(fontId, x, y, t.c_str(), blackText, style);
 }
 
+// ELINK: one glanceable line per deck on the picker (state / due / progress).
+inline std::string deckSummaryLine(bool clips) {
+  DeckState d;
+  d.clips = clips;
+  char buf[128];
+  if (!loadDeckIndex(d) || d.totalWords() == 0) {
+    snprintf(buf, sizeof(buf), "%s", clips ? "暂无卡片 · 阅读时长按单词加入" : "词库文件缺失");
+    return buf;
+  }
+  snprintf(buf, sizeof(buf), "已学 %d/%d · 待复习 %d · 新词 %d", d.learnedCount(), d.totalWords(),
+           d.dueReviewCount(fsrs::nowMin()), d.remainingNewToday());
+  return buf;
+}
+
 // ======================== Adaptive Tile Renderer (Supports Any Slot Size + Black/White Polarity) ========================
 inline void drawPlacedTile(GfxRenderer& r, const PlacedTile& t, const Snapshot& s, const DeckState& dk, int bigFont) {
   const bool fg = !t.black;  // white ink on black tile; black ink on white tile
