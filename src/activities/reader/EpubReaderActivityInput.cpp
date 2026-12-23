@@ -72,6 +72,7 @@ void EpubReaderActivity::loop() {
     std::string word;
     {
       RenderLock lock;
+      ensureWordHitsForCurrentPage();  // v2003: built on demand (was rebuilt on every page render)
       for (const auto& hit : wordHits_) {
         if (wx >= hit.x && wx < hit.x + hit.w && wy >= hit.y && wy < hit.y + hit.h) {
           word = hit.word;

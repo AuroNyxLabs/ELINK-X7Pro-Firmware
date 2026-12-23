@@ -530,52 +530,19 @@ void EpubReaderActivity::onEndOfBookRendered() {
 }
 
 bool EpubReaderActivity::backgroundBuildWanted() const {
-  if (!section || !section->isBuilding()) return false;
-  if (section->isPartial() || static_cast<int>(section->pageCount) < section->currentPage + BUILD_WINDOW_AHEAD) {
-    return true;
-  }
-  // Normal-sized chapters (<= 64 KB) finish building completely at full speed so the .bin commits
-  // and next-chapter pre-building (+1..+3) can run before the device enters 20s DEEP idle sleep.
-  if (epub && currentSpineIndex >= 0 && currentSpineIndex < epub->getSpineItemsCount()) {
-    const size_t spineBytes = epub->getCumulativeSpineItemSize(currentSpineIndex) -
-                              (currentSpineIndex > 0 ? epub->getCumulativeSpineItemSize(currentSpineIndex - 1) : 0);
-    if (spineBytes <= FAST_FINISH_CHAPTER_MAX_BYTES) return true;
-  }
-  return false;
-}
-
-int EpubReaderActivity::nextAheadTarget() const {
-  if (aheadSection_) return aheadSpine_;
-  if (!epub) return -1;
-  const int spineCount = epub->getSpineItemsCount();
-  const int maxAhead = std::min(spineCount - 1, currentSpineIndex + IDLE_BUILD_AHEAD_CHAPTERS);
-  const int start = std::max(currentSpineIndex + 1, aheadReadyThrough_ + 1);
-  for (int s = start; s <= maxAhead; ++s) {
-    if (s > currentSpineIndex + 1) {
-      const size_t spineBytes = epub->getCumulativeSpineItemSize(s) -
-                                (s > 0 ? epub->getCumulativeSpineItemSize(s - 1) : 0);
-      if (spineBytes > IDLE_BUILD_EXTRA_AHEAD_MAX_BYTES) break;
-    }
-    return s;
-  }
-  const int prev = currentSpineIndex - 1;
-  if (prev >= 0 && prevReadySpine_ != prev) return prev;
-  return -1;
-}
-
-bool EpubReaderActivity::aheadBuildPending() const {
-  if (aheadSection_) return true;
-  if (aheadHeapPaused_ || !section) return false;
-  if (nextAheadTarget() < 0) return false;
-  return bobo::sys::free_heap() >= IDLE_BUILD_MIN_FREE_HEAP &&
-         bobo::sys::max_alloc_heap() >= IDLE_BUILD_MIN_MAX_ALLOC;
+  return section && section->isBuilding() &&
+         (section->isPartial() || static_cast<int>(section->pageCount) < section->currentPage + BUILD_WINDOW_AHEAD);
 }
 
 bool EpubReaderActivity::skipLoopDelay() {
   // The main loop holds the render lock while querying this hint. A next-chapter
-  // build in progress (or queued within the bounded +1..+3 / -1 lookahead window)
-  // keeps full speed so layout finishes in ~150 ms and immediately drops back to DEEP sleep.
-  return overlay == Overlay::None && !buildHeapPaused && (backgroundBuildWanted() || aheadBuildPending()) &&
+  // build in progress also keeps full speed: at the idle 80 MHz with a sleep between
+  // steps it took several times longer.
+  // Only while a step can actually run on the next pass: before, a pending build kept it on through every pass
+  // buildAheadWhenIdle() returns from without building - the 800 ms after each turn or render, a busy WeRead
+  // background job, a stale page buffer - and the loop spun for nothing (ESP32 yield() at 240 MHz, SiFli 10 ms
+  // passes with no idle wait).
+  return overlay == Overlay::None && !buildHeapPaused && (backgroundBuildWanted() || aheadSection_ != nullptr) &&
          idleBuildReady();
 }
 
@@ -704,12 +671,9 @@ void EpubReaderActivity::buildAheadWhenIdle() {
               aheadSpine_);
       aheadSection_.reset();  // kept as a partial cache
       // Tried again once there is room (its partial may already be enough then).
-      if (aheadSpine_ > currentSpineIndex && aheadReadyThrough_ >= aheadSpine_) {
-        aheadReadyThrough_ = aheadSpine_ - 1;
-      }
+      if (nextReadySpine_ == aheadSpine_) nextReadySpine_ = -1;
       if (prevReadySpine_ == aheadSpine_) prevReadySpine_ = -1;
       aheadSpine_ = -1;
-      aheadHeapPaused_ = true;
     }
     return;
   }
@@ -719,18 +683,22 @@ void EpubReaderActivity::buildAheadWhenIdle() {
   if (WeReadBackground::instance().busy()) return;
   RenderLock lock(RenderLock::Mode::Try);
   if (!lock.ownsLock() || !section || pageBufferStale) return;
+  const int next = currentSpineIndex + 1;
+  const int prev = currentSpineIndex - 1;
+  // The neighbour the ahead slot works on: the one it holds, else the next spine item, else the previous
+  // one -- turning back over a chapter start opens that chapter at its last page, and without a finished
+  // layout the whole chapter was laid out then while the reader waited.
+  int neighbour = aheadSection_ ? aheadSpine_ : -1;
+  if (neighbour < 0 && next < epub->getSpineItemsCount() && nextReadySpine_ != next) neighbour = next;
+  if (neighbour < 0 && prev >= 0 && prevReadySpine_ != prev) neighbour = prev;
   const bool currentPending = section->isBuilding() || (section->isPartial() && !partialRebuildStartFailed);
-  int neighbour = nextAheadTarget();
   if (!currentPending && neighbour < 0) return;
   // Finishing this chapter is the work the post-render extension would do anyway, under
   // its heap policy; a new next-item build also needs room for a parser of its own.
   if (currentPending || aheadSection_) {
     if (!buildTickHeapGate()) return;
   } else if (bobo::sys::free_heap() < IDLE_BUILD_MIN_FREE_HEAP || bobo::sys::max_alloc_heap() < IDLE_BUILD_MIN_MAX_ALLOC) {
-    aheadHeapPaused_ = true;
     return;
-  } else {
-    aheadHeapPaused_ = false;
   }
 
   const uint32_t loansBefore = renderer.frameBufferLoanCount();
@@ -743,7 +711,7 @@ void EpubReaderActivity::buildAheadWhenIdle() {
         partialRebuildStartFailed = true;
         LOG_ERR("ERS", "Could not resume the partial build of spine %d", currentSpineIndex);
       }
-    } else if (!section->buildSomeMore(IDLE_BUILD_PAGES_PER_STEP, IDLE_BUILD_STEP_MS, inputWaiting)) {
+    } else if (!section->buildSomeMore(1, IDLE_BUILD_STEP_MS, inputWaiting)) {
       LOG_ERR("ERS", "Idle section build failed");
       keepReadingPosition();
       resetSection();
@@ -758,56 +726,40 @@ void EpubReaderActivity::buildAheadWhenIdle() {
         prewarmNextPage();  // the next page may have been the one still missing
       }
     }
+  } else if (epub->usesNativeChapters() && !highlights_.bookId().empty() &&
+             !WeReadStreamer::isChapterAvailable(highlights_.bookId().c_str(), neighbour)) {
+    return;
   } else if (!aheadSection_) {
-    // Skip quickly past already-cached lookahead targets (takes ~1 ms each) until we either find
-    // an unbuilt chapter to start or finish checking the bounded +1..+3 / -1 window.
-    for (int probes = 0; probes < IDLE_BUILD_AHEAD_CHAPTERS + 2 && neighbour >= 0; ++probes) {
-      if (inputWaiting()) return;
-      const bool isForward = neighbour > currentSpineIndex;
-      if (isForward) {
-        aheadReadyThrough_ = neighbour;
-      } else {
-        prevReadySpine_ = neighbour;
-      }
-      if (epub->usesNativeChapters() && !highlights_.bookId().empty() &&
-          !WeReadStreamer::isChapterAvailable(highlights_.bookId().c_str(), neighbour)) {
-        neighbour = nextAheadTarget();
-        continue;
-      }
-      aheadSpine_ = neighbour;
-      auto ahead = makeUniqueNoThrow<Section>(epub, neighbour, renderer);
-      if (!ahead) return;
-      // Cached, or (a forward item) a partial that already covers the chapter's opening: turning
-      // into it is instant. The previous item is entered at its last page, which only a finished layout has.
-      if (ahead->loadSectionFile(spec) &&
-          (!ahead->isPartial() ||
-           (isForward && static_cast<int>(ahead->pageCount) >= PARTIAL_REBUILD_START_MARGIN))) {
-        aheadSpine_ = -1;
-        neighbour = nextAheadTarget();
-        continue;
-      }
-      if (!ahead->startBuild(spec)) {
-        LOG_ERR("ERS", "Could not start the ahead build of spine %d", neighbour);
-        aheadSpine_ = -1;
-        neighbour = nextAheadTarget();
-        continue;
-      }
-      aheadSection_ = std::move(ahead);
-      aheadSpec_ = spec;
-      aheadStartedAt_ = stepAt;
-      aheadMaxStepMs_ = 0;
-      break;
+    // Marked done up front: also when it is cached already or cannot build.
+    (neighbour == next ? nextReadySpine_ : prevReadySpine_) = neighbour;
+    aheadSpine_ = neighbour;
+    auto ahead = makeUniqueNoThrow<Section>(epub, neighbour, renderer);
+    if (!ahead) return;
+    // Cached, or (the next item) a partial that already covers the chapter's opening: turning
+    // into it is instant, and its rebuild starts from byte 0 anyway, so it waits until the reader
+    // is in that chapter and near the partial's end (extendLayoutAhead). The previous item is
+    // entered at its last page, which only a finished layout has.
+    if (ahead->loadSectionFile(spec) &&
+        (!ahead->isPartial() ||
+         (neighbour == next && static_cast<int>(ahead->pageCount) >= PARTIAL_REBUILD_START_MARGIN))) {
+      return;
     }
-  } else if (!aheadSection_->buildSomeMore(IDLE_BUILD_PAGES_PER_STEP, IDLE_BUILD_STEP_MS, inputWaiting)) {
+    if (!ahead->startBuild(spec)) {
+      LOG_ERR("ERS", "Could not start the ahead build of spine %d", neighbour);
+      return;
+    }
+    aheadSection_ = std::move(ahead);
+    aheadSpec_ = spec;
+    aheadStartedAt_ = stepAt;
+    aheadMaxStepMs_ = 0;
+  } else if (!aheadSection_->buildSomeMore(1, IDLE_BUILD_STEP_MS, inputWaiting)) {
     LOG_ERR("ERS", "Ahead build of spine %d failed", aheadSpine_);
     aheadSection_.reset();
-    aheadSpine_ = -1;
   } else if (aheadSection_->isBuildComplete()) {
     LOG_INF("PERF", "ahead spine=%d pages=%d ms=%lu maxStep=%lu free=%u", aheadSpine_, aheadSection_->pageCount,
             bobo::time::millis() - aheadStartedAt_, std::max(aheadMaxStepMs_, bobo::time::millis() - stepAt),
             static_cast<unsigned>(bobo::sys::free_heap()));
     aheadSection_.reset();
-    aheadSpine_ = -1;
   }
   aheadMaxStepMs_ = std::max(aheadMaxStepMs_, bobo::time::millis() - stepAt);
   LOG_DBG("ERS", "Idle build step %lums free=%u", bobo::time::millis() - stepAt, static_cast<unsigned>(bobo::sys::free_heap()));

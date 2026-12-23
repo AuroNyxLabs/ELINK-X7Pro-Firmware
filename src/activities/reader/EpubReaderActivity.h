@@ -170,6 +170,9 @@ class EpubReaderActivity final : public ReaderActivity {
     std::string word;
   };
   std::vector<WordHit> wordHits_;
+  int wordHitsSpine_ = -1;  // page the word map was built for (v2003: lazy build)
+  int wordHitsPage_ = -1;
+  void ensureWordHitsForCurrentPage();
   bool showBookmarkMessage = false;
   bool currentPageBookmarked = false;
   int idlePrewarmSpine = -1;
