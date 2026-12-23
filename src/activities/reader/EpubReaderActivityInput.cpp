@@ -286,12 +286,15 @@ void EpubReaderActivity::loop() {
   }
 
   constexpr unsigned long kMinManualTurnGapMs = 200;
-  // ELINK v2001: showing the full page in 16-level GL16_FAST on every turn made the text visibly
-  // blur and recover each turn (v1999).  Go back to the v1998 quick-turn path for EVERY turn: the
-  // crisp 1-bit page goes to glass first (FAST = DU), and the 16-level text is refined by the
-  // AaCatchUp pass right after (kSettleMs 150 ms, not the old 700 ms delay that looked like a
-  // second flash).  Everything else (cadence, page cache, full refresh) is unchanged.
-  constexpr unsigned long kQuickTurnMs = 1500;  // other boards: a turn this soon after the last skips the grays
+  // ELINK: the SiFli ink4 panel draws 16-level text in ONE pass and at about B/W speed, so a page
+  // never needs to give up its grays for speed.  Skipping them here (any threshold) meant the page
+  // was shown aliased first and the 700 ms AaCatchUp redraw then repainted the text the reader was
+  // already looking at - the "text flashes once" report.  On ink4 the fast-turn/slow-hint bypass is
+  // therefore off: every page keeps its grays and no catch-up is ever owed.  Other boards keep the
+  // original quick-turn behavior.
+#if !BOBO_DISPLAY_INK4
+  constexpr unsigned long kQuickTurnMs = 1500;  // a turn this soon after the last skips the grays
+#endif
   const bool turnGuardActive = RenderLock::peek() || (bobo::time::millis() - lastPageTurnTime) < kMinManualTurnGapMs;
   auto [prevTriggered, nextTriggered, fromTilt] = ReaderUtils::detectPageTurn(mappedInput);
   prevTriggered = prevTriggered || touch.prev;
@@ -339,16 +342,19 @@ void EpubReaderActivity::loop() {
   }
 
   if (prevTriggered || nextTriggered) {
-#if BOBO_DISPLAY_INK4
-    fastTurnRequested_.store(true);  // v2001: 1-bit page first, 16-level refine right after (AaCatchUp)
-#else
+#if !BOBO_DISPLAY_INK4
     if (turnGuardActive || bobo::time::millis() - lastPageTurnTime < kQuickTurnMs) fastTurnRequested_.store(true);
 #endif
     if (!readerperf::turnAt) readerperf::turnAt = bobo::time::millis();
-    if (turnBackpressure_.enqueue(prevTriggered ? -1 : 1, bobo::time::millis())) {
+    const bool burst = turnBackpressure_.enqueue(prevTriggered ? -1 : 1, bobo::time::millis());
+#if !BOBO_DISPLAY_INK4
+    if (burst) {
       slowTurnHintRequested_.store(true);
       LOG_DBG("ERS", "Page turn burst coalesced");
     }
+#else
+    (void)burst;
+#endif
     pendingManualTurnTouch = touch.prev || touch.next;
   }
   if (turnGuardActive) return;
