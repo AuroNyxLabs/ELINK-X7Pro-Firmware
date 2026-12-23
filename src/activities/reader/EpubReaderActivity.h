@@ -286,6 +286,7 @@ class EpubReaderActivity final : public ReaderActivity {
   int aheadSpine_ = -1;      // spine aheadSection_ builds
   ReaderRenderSpec aheadSpec_;  // what aheadSection_ lays out with (a take-over must match the page's)
   int aheadReadyThrough_ = -1;  // highest spine > currentSpineIndex already verified cached or attempted
+  int nextReadySpine_ = -1;  // the next spine item was found cached, or its build ran (done or failed)
   int prevReadySpine_ = -1;     // the previous spine item was found cached, or its build ran (done or failed)
   bool aheadHeapPaused_ = false;
   unsigned long aheadStartedAt_ = 0;
