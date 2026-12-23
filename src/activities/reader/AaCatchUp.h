@@ -5,7 +5,13 @@
 // once, kSettleMs after the later of the page's show and the last turn. Times are millis(), wrap-safe.
 class AaCatchUp {
  public:
+#if defined(BOBO_DISPLAY_INK4) && BOBO_DISPLAY_INK4
+  // ELINK v2001: the 1-bit page is already on glass; refine its 16-level text right away instead of
+  // 700 ms later (the old delay read as a flash after the page had settled).  Same ink4 catch-up.
+  static constexpr uint32_t kSettleMs = 150;
+#else
   static constexpr uint32_t kSettleMs = 700;
+#endif
 
   // A page shown without its grays owes them when AA is on, the page can take them (text only, a panel with
   // grays) and they were skipped for speed (quick turn, slow-turn hint) or memory. Images are excluded: the
