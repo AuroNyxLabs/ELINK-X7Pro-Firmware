@@ -87,7 +87,7 @@ void EpubReaderActivity::loop() {
         const std::string op = R"({"type":"clip","word":")" + word + R"("})";
         const bool saved = elink_metro::appendOutboxOp(op.c_str());
         static const char* ok[] = {"确定"};
-        overlayPopup.showMessage(word.c_str(), saved ? "已加入队列，回首页同步制卡" : "未保存，请检查存储或同步后重试",
+        overlayPopup.showMessage(word.c_str(), saved ? "已保存，回首页同步制卡" : "未保存，请检查存储或同步后重试",
                                  ok, 1, 0, [](int) {});
       });
       paintOverlayPopup();
